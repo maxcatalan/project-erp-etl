@@ -1230,14 +1230,157 @@ class DocumentLineMatch {
   }
 }
 
+class DocumentProductOtherCost {
+  const DocumentProductOtherCost({
+    this.name = '',
+    this.rate = 0,
+  });
+
+  final String name;
+  final double rate;
+
+  factory DocumentProductOtherCost.fromJson(Map<String, dynamic> json) {
+    final rawRate = json['rate'];
+    return DocumentProductOtherCost(
+      name: json['name']?.toString() ?? '',
+      rate: rawRate is num ? rawRate.toDouble() : double.tryParse('$rawRate') ?? 0,
+    );
+  }
+}
+
+class DocumentProductTaxRule {
+  const DocumentProductTaxRule({
+    this.tipoImp = 0,
+  });
+
+  final int tipoImp;
+
+  factory DocumentProductTaxRule.fromJson(Map<String, dynamic> json) {
+    final rawTipoImp = json['tipoImp'] ?? json['tipo_imp'];
+    return DocumentProductTaxRule(
+      tipoImp: rawTipoImp is num ? rawTipoImp.toInt() : int.tryParse('$rawTipoImp') ?? 0,
+    );
+  }
+}
+
+class DocumentProductPackSize {
+  const DocumentProductPackSize({
+    this.unitType = '',
+    this.quantity,
+    this.otrosCostos = const <DocumentProductOtherCost>[],
+  });
+
+  final String unitType;
+  final double? quantity;
+  final List<DocumentProductOtherCost> otrosCostos;
+
+  factory DocumentProductPackSize.fromJson(Map<String, dynamic> json) {
+    final rawOtrosCostos = json['otrosCostos'] ?? json['otros_costos'];
+    final rawQuantity = json['quantity'];
+    return DocumentProductPackSize(
+      unitType: (json['unitType'] ?? json['unit_type'] ?? '').toString(),
+      quantity: rawQuantity is num
+          ? rawQuantity.toDouble()
+          : double.tryParse('$rawQuantity'),
+      otrosCostos: rawOtrosCostos is List
+          ? rawOtrosCostos
+              .whereType<Map>()
+              .map((item) => DocumentProductOtherCost.fromJson(
+                    Map<String, dynamic>.from(item),
+                  ))
+              .toList(growable: false)
+          : const <DocumentProductOtherCost>[],
+    );
+  }
+}
+
+class DocumentProductVendorAlias {
+  const DocumentProductVendorAlias({
+    this.id,
+    this.name = '',
+    this.supplier = '',
+    this.supplierId,
+    this.supplierCode,
+    this.method = '',
+    this.isPrimary = false,
+    this.impuestosAdicionales = const <DocumentProductTaxRule>[],
+    this.packSizes = const <DocumentProductPackSize>[],
+    this.otrosCostos = const <DocumentProductOtherCost>[],
+  });
+
+  final String? id;
+  final String name;
+  final String supplier;
+  final String? supplierId;
+  final String? supplierCode;
+  final String method;
+  final bool isPrimary;
+  final List<DocumentProductTaxRule> impuestosAdicionales;
+  final List<DocumentProductPackSize> packSizes;
+  final List<DocumentProductOtherCost> otrosCostos;
+
+  factory DocumentProductVendorAlias.fromJson(Map<String, dynamic> json) {
+    final rawTaxes = json['impuestosAdicionales'] ?? json['impuestos_adicionales'];
+    final rawPackSizes = json['packSizes'] ?? json['pack_sizes'];
+    final rawOtrosCostos = json['otrosCostos'] ?? json['otros_costos'];
+    return DocumentProductVendorAlias(
+      id: json['id']?.toString(),
+      name: json['name']?.toString() ?? '',
+      supplier: json['supplier']?.toString() ?? '',
+      supplierId: json['supplierId']?.toString() ?? json['supplier_id']?.toString(),
+      supplierCode: json['supplierCode']?.toString() ?? json['supplier_code']?.toString(),
+      method: json['method']?.toString() ?? '',
+      isPrimary: json['isPrimary'] as bool? ?? json['is_primary'] as bool? ?? false,
+      impuestosAdicionales: rawTaxes is List
+          ? rawTaxes
+              .whereType<Map>()
+              .map((item) => DocumentProductTaxRule.fromJson(
+                    Map<String, dynamic>.from(item),
+                  ))
+              .toList(growable: false)
+          : const <DocumentProductTaxRule>[],
+      packSizes: rawPackSizes is List
+          ? rawPackSizes
+              .whereType<Map>()
+              .map((item) => DocumentProductPackSize.fromJson(
+                    Map<String, dynamic>.from(item),
+                  ))
+              .toList(growable: false)
+          : const <DocumentProductPackSize>[],
+      otrosCostos: rawOtrosCostos is List
+          ? rawOtrosCostos
+              .whereType<Map>()
+              .map((item) => DocumentProductOtherCost.fromJson(
+                    Map<String, dynamic>.from(item),
+                  ))
+              .toList(growable: false)
+          : const <DocumentProductOtherCost>[],
+    );
+  }
+}
+
+class DocumentMappingProductRecord {
+  const DocumentMappingProductRecord({
+    required this.product,
+    this.aliases = const <DocumentProductVendorAlias>[],
+  });
+
+  final DocumentProductCandidate product;
+  final List<DocumentProductVendorAlias> aliases;
+}
+
 class DocumentProductCandidate {
   const DocumentProductCandidate({
     required this.id,
     required this.name,
     required this.sku,
     this.cost = 0,
+    this.supplierCode,
     this.supplierName,
     this.purchaseTreatment = 'inventory',
+    this.vendorNames = const <DocumentProductVendorAlias>[],
+    this.impuestosAdicionales = const <DocumentProductTaxRule>[],
+    this.otrosCostos = const <DocumentProductOtherCost>[],
     this.matchLabel,
     this.matchSource,
   });
@@ -1246,19 +1389,51 @@ class DocumentProductCandidate {
   final String name;
   final String sku;
   final double cost;
+  final String? supplierCode;
   final String? supplierName;
   final String purchaseTreatment;
+  final List<DocumentProductVendorAlias> vendorNames;
+  final List<DocumentProductTaxRule> impuestosAdicionales;
+  final List<DocumentProductOtherCost> otrosCostos;
   final String? matchLabel;
   final String? matchSource;
 
   factory DocumentProductCandidate.fromJson(Map<String, dynamic> json) {
+    final rawVendorNames = json['vendorNames'] ?? json['vendor_names'];
+    final rawTaxes = json['impuestosAdicionales'] ?? json['impuestos_adicionales'];
+    final rawOtrosCostos = json['otrosCostos'] ?? json['otros_costos'];
     return DocumentProductCandidate(
       id: json['id']?.toString() ?? '',
       name: json['name']?.toString() ?? 'Producto sin nombre',
       sku: json['sku']?.toString() ?? '',
       cost: (json['cost'] as num?)?.toDouble() ?? 0,
+      supplierCode: json['supplier_code']?.toString(),
       supplierName: json['supplier_name']?.toString(),
       purchaseTreatment: json['purchase_treatment']?.toString() ?? 'inventory',
+      vendorNames: rawVendorNames is List
+          ? rawVendorNames
+              .whereType<Map>()
+              .map((item) => DocumentProductVendorAlias.fromJson(
+                    Map<String, dynamic>.from(item),
+                  ))
+              .toList(growable: false)
+          : const <DocumentProductVendorAlias>[],
+      impuestosAdicionales: rawTaxes is List
+          ? rawTaxes
+              .whereType<Map>()
+              .map((item) => DocumentProductTaxRule.fromJson(
+                    Map<String, dynamic>.from(item),
+                  ))
+              .toList(growable: false)
+          : const <DocumentProductTaxRule>[],
+      otrosCostos: rawOtrosCostos is List
+          ? rawOtrosCostos
+              .whereType<Map>()
+              .map((item) => DocumentProductOtherCost.fromJson(
+                    Map<String, dynamic>.from(item),
+                  ))
+              .toList(growable: false)
+          : const <DocumentProductOtherCost>[],
       matchLabel: json['match_label']?.toString(),
       matchSource: json['match_source']?.toString(),
     );

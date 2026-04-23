@@ -821,10 +821,20 @@ class DocumentIntelligenceMappingTablePage extends StatefulWidget {
 class _DocumentIntelligenceMappingTablePageState
     extends State<DocumentIntelligenceMappingTablePage> {
   final DocumentIntelligenceService _service = DocumentIntelligenceService();
+  final TextEditingController _searchController = TextEditingController();
 
   bool _isLoading = true;
   String? _errorMessage;
-  List<DocumentLineMatch> _matches = const <DocumentLineMatch>[];
+  List<DocumentMappingProductRecord> _records =
+      const <DocumentMappingProductRecord>[];
+  List<DocumentIntelligenceSupplierOverview> _suppliers =
+      const <DocumentIntelligenceSupplierOverview>[];
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -839,10 +849,17 @@ class _DocumentIntelligenceMappingTablePageState
     });
 
     try {
-      final matches = await _service.listLineMatches(limit: 80);
+      final results = await Future.wait([
+        _service.listMappingProducts(
+          search: _searchController.text,
+          limit: 250,
+        ),
+        _service.listSupplierOverviews(limit: 500),
+      ]);
       if (!mounted) return;
       setState(() {
-        _matches = matches;
+        _records = results[0] as List<DocumentMappingProductRecord>;
+        _suppliers = results[1] as List<DocumentIntelligenceSupplierOverview>;
       });
     } catch (error) {
       if (!mounted) return;
@@ -858,8 +875,79 @@ class _DocumentIntelligenceMappingTablePageState
     }
   }
 
+  Future<void> _openAliasEditor(
+    DocumentMappingProductRecord record, {
+    DocumentProductVendorAlias? alias,
+  }) async {
+    final changed = await showDialog<bool>(
+      context: context,
+      builder: (context) => _MappingAliasEditorDialog(
+        service: _service,
+        product: record.product,
+        suppliers: _suppliers,
+        alias: alias,
+      ),
+    );
+    if (changed == true) {
+      await _load();
+    }
+  }
+
+  Future<void> _openProductCompatEditor(
+    DocumentMappingProductRecord record,
+  ) async {
+    final changed = await showDialog<bool>(
+      context: context,
+      builder: (context) => _MappingProductCompatDialog(
+        service: _service,
+        product: record.product,
+      ),
+    );
+    if (changed == true) {
+      await _load();
+    }
+  }
+
+  Future<void> _deleteAlias(DocumentProductVendorAlias alias) async {
+    if (alias.id == null || alias.id!.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Borrar alias'),
+        content: Text('Se borrará "${alias.name}".'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Borrar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      await _service.deleteMappingAlias(alias.id!);
+      if (!mounted) return;
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'No se pudo borrar el alias: $error';
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final aliasCount = _records.fold<int>(
+      0,
+      (sum, record) => sum + record.aliases.length,
+    );
+
     return MainLayout(
       title: 'Mapping Table',
       child: RefreshIndicator(
@@ -899,21 +987,901 @@ class _DocumentIntelligenceMappingTablePageState
                 ],
               ),
               const SizedBox(height: 16),
-              if (_matches.isEmpty)
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _searchController,
+                      decoration: const InputDecoration(
+                        labelText: 'Buscar producto o alias',
+                        border: OutlineInputBorder(),
+                        prefixIcon: Icon(Icons.search),
+                      ),
+                      onSubmitted: (_) => _load(),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    onPressed: _load,
+                    icon: const Icon(Icons.search),
+                    label: const Text('Buscar'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _TagChip(label: '${_records.length} productos'),
+                  _TagChip(label: '$aliasCount aliases'),
+                ],
+              ),
+              const SizedBox(height: 16),
+              if (_records.isEmpty)
                 const _EmptyPanel(
-                  title: 'No hay líneas mapeadas todavía',
+                  title: 'No hay productos en la tabla',
                   description:
-                      'Este submódulo se poblará a medida que se persistan resoluciones en `document_line_matches`.',
+                      'Aquí debería verse la base estilo Test-2: productos, aliases, pack sizes y metadata OCR.',
                 )
               else
-                ..._matches.take(30).map((match) => Padding(
+                ..._records.map((record) => Padding(
                       padding: const EdgeInsets.only(bottom: 12),
-                      child: _LineMatchCard(match: match),
+                      child: _MappingProductCard(
+                        record: record,
+                        onAddAlias: () => _openAliasEditor(record),
+                        onEditAlias: (alias) =>
+                            _openAliasEditor(record, alias: alias),
+                        onDeleteAlias: _deleteAlias,
+                        onEditProductCompat: () =>
+                            _openProductCompatEditor(record),
+                      ),
                     )),
             ],
           ],
         ),
       ),
+    );
+  }
+}
+
+class _MappingProductCard extends StatelessWidget {
+  const _MappingProductCard({
+    required this.record,
+    required this.onAddAlias,
+    required this.onEditAlias,
+    required this.onDeleteAlias,
+    required this.onEditProductCompat,
+  });
+
+  final DocumentMappingProductRecord record;
+  final VoidCallback onAddAlias;
+  final ValueChanged<DocumentProductVendorAlias> onEditAlias;
+  final ValueChanged<DocumentProductVendorAlias> onDeleteAlias;
+  final VoidCallback onEditProductCompat;
+
+  @override
+  Widget build(BuildContext context) {
+    final product = record.product;
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: Theme.of(context)
+              .colorScheme
+              .outlineVariant
+              .withValues(alpha: 0.45),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        product.name,
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          if (product.sku.isNotEmpty)
+                            _TagChip(label: 'SKU ${product.sku}'),
+                          if (product.supplierCode?.isNotEmpty == true)
+                            _TagChip(label: 'Cod ${product.supplierCode}'),
+                          if (product.supplierName?.isNotEmpty == true)
+                            _TagChip(label: product.supplierName!),
+                          _TagChip(
+                            label: 'Costo ${product.cost.toStringAsFixed(0)}',
+                          ),
+                          _TagChip(label: '${record.aliases.length} aliases'),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: onEditProductCompat,
+                      icon: const Icon(Icons.tune_outlined),
+                      label: const Text('Compat'),
+                    ),
+                    FilledButton.icon(
+                      onPressed: onAddAlias,
+                      icon: const Icon(Icons.add),
+                      label: const Text('Alias'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              [
+                '${product.impuestosAdicionales.length} imp. adicionales',
+                '${product.otrosCostos.length} otros costos',
+              ].join(' · '),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+            const SizedBox(height: 12),
+            if (record.aliases.isEmpty)
+              const _EmptyPanel(
+                title: 'Sin aliases',
+                description:
+                    'Agrega aliases de proveedor para que el matching se comporte como Test-2.',
+              )
+            else
+              ...record.aliases.map(
+                (alias) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .surfaceContainerHighest
+                          .withValues(alpha: 0.3),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    alias.name,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleSmall
+                                        ?.copyWith(fontWeight: FontWeight.w700),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: [
+                                      if (alias.isPrimary)
+                                        const _TagChip(label: 'principal'),
+                                      if (alias.supplier.isNotEmpty)
+                                        _TagChip(label: alias.supplier),
+                                      if (alias.method.isNotEmpty)
+                                        _TagChip(label: alias.method),
+                                      if (alias.supplierCode?.isNotEmpty == true)
+                                        _TagChip(label: alias.supplierCode!),
+                                      _TagChip(
+                                        label:
+                                            '${alias.packSizes.length} UOM',
+                                      ),
+                                      _TagChip(
+                                        label:
+                                            '${alias.impuestosAdicionales.length} imp',
+                                      ),
+                                      _TagChip(
+                                        label:
+                                            '${alias.otrosCostos.length} costos',
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            IconButton(
+                              onPressed: () => onEditAlias(alias),
+                              icon: const Icon(Icons.edit_outlined),
+                            ),
+                            IconButton(
+                              onPressed: () => onDeleteAlias(alias),
+                              icon: const Icon(Icons.delete_outline),
+                            ),
+                          ],
+                        ),
+                        if (alias.packSizes.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            alias.packSizes
+                                .map(
+                                  (packSize) => [
+                                    if (packSize.unitType.isNotEmpty)
+                                      packSize.unitType
+                                    else
+                                      'base',
+                                    if (packSize.quantity != null)
+                                      'x${packSize.quantity}'
+                                  ].join(' '),
+                                )
+                                .join(' · '),
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                                ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MappingAliasEditorDialog extends StatefulWidget {
+  const _MappingAliasEditorDialog({
+    required this.service,
+    required this.product,
+    required this.suppliers,
+    this.alias,
+  });
+
+  final DocumentIntelligenceService service;
+  final DocumentProductCandidate product;
+  final List<DocumentIntelligenceSupplierOverview> suppliers;
+  final DocumentProductVendorAlias? alias;
+
+  @override
+  State<_MappingAliasEditorDialog> createState() =>
+      _MappingAliasEditorDialogState();
+}
+
+class _MappingAliasEditorDialogState extends State<_MappingAliasEditorDialog> {
+  late final TextEditingController _aliasController;
+  late final TextEditingController _supplierCodeController;
+  late String? _supplierId;
+  late String _method;
+  late bool _isPrimary;
+  late List<DocumentProductPackSize> _packSizes;
+  late List<DocumentProductTaxRule> _taxes;
+  late List<DocumentProductOtherCost> _costs;
+  bool _isSaving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _aliasController =
+        TextEditingController(text: widget.alias?.name ?? '');
+    _supplierCodeController = TextEditingController(
+      text: widget.alias?.supplierCode ?? widget.product.supplierCode ?? '',
+    );
+    _supplierId = widget.alias?.supplierId;
+    _method = widget.alias?.method ?? '';
+    _isPrimary = widget.alias?.isPrimary ?? false;
+    _packSizes = widget.alias?.packSizes.isNotEmpty == true
+        ? List<DocumentProductPackSize>.from(widget.alias!.packSizes)
+        : <DocumentProductPackSize>[
+            const DocumentProductPackSize(unitType: '', quantity: null),
+          ];
+    _taxes = List<DocumentProductTaxRule>.from(
+      widget.alias?.impuestosAdicionales ?? const <DocumentProductTaxRule>[],
+    );
+    _costs = List<DocumentProductOtherCost>.from(
+      widget.alias?.otrosCostos ?? const <DocumentProductOtherCost>[],
+    );
+  }
+
+  @override
+  void dispose() {
+    _aliasController.dispose();
+    _supplierCodeController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      _isSaving = true;
+      _error = null;
+    });
+    try {
+      final supplier = widget.suppliers
+          .cast<DocumentIntelligenceSupplierOverview?>()
+          .firstWhere(
+            (item) => item?.id == _supplierId,
+            orElse: () => null,
+          );
+      await widget.service.saveMappingAlias(
+        id: widget.alias?.id,
+        productId: widget.product.id,
+        supplierId: _supplierId,
+        supplierName: supplier?.name,
+        alias: _aliasController.text,
+        supplierCode: _supplierCodeController.text.trim(),
+        method: _method,
+        isPrimary: _isPrimary,
+        packSizes: _packSizes,
+        impuestosAdicionales: _taxes,
+        otrosCostos: _costs,
+      );
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'No se pudo guardar el alias: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSaving = false;
+        });
+      }
+    }
+  }
+
+  void _editTaxes() async {
+    final controller = TextEditingController(
+      text: _taxes.map((tax) => tax.tipoImp).join(','),
+    );
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Impuestos adicionales'),
+        content: TextField(
+          controller: controller,
+          decoration: const InputDecoration(
+            labelText: 'Códigos separados por coma',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(null),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(controller.text),
+            child: const Text('Guardar'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (result == null) return;
+    setState(() {
+      _taxes = result
+          .split(',')
+          .map((item) => int.tryParse(item.trim()))
+          .whereType<int>()
+          .map((tipoImp) => DocumentProductTaxRule(tipoImp: tipoImp))
+          .toList(growable: false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.alias == null ? 'Nuevo alias' : 'Editar alias'),
+      content: SizedBox(
+        width: 760,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (_error != null) ...[
+                _ErrorBanner(message: _error!),
+                const SizedBox(height: 12),
+              ],
+              Text(
+                widget.product.name,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _aliasController,
+                decoration: const InputDecoration(
+                  labelText: 'Alias',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _supplierId,
+                decoration: const InputDecoration(
+                  labelText: 'Proveedor',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  const DropdownMenuItem<String>(
+                    value: null,
+                    child: Text('Sin proveedor'),
+                  ),
+                  ...widget.suppliers.map(
+                    (supplier) => DropdownMenuItem<String>(
+                      value: supplier.id,
+                      child: Text(supplier.name),
+                    ),
+                  ),
+                ],
+                onChanged: (value) => setState(() => _supplierId = value),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _method.isEmpty ? null : _method,
+                      decoration: const InputDecoration(
+                        labelText: 'Método',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: 'image', child: Text('image')),
+                        DropdownMenuItem(value: 'pdf', child: Text('pdf')),
+                        DropdownMenuItem(value: 'xml', child: Text('xml')),
+                      ],
+                      onChanged: (value) =>
+                          setState(() => _method = value ?? ''),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextField(
+                      controller: _supplierCodeController,
+                      decoration: const InputDecoration(
+                        labelText: 'Supplier Code',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _isPrimary,
+                title: const Text('Alias principal'),
+                onChanged: (value) => setState(() => _isPrimary = value),
+              ),
+              const SizedBox(height: 12),
+              _ConfigSectionCard(
+                title: 'Pack Sizes',
+                subtitle: 'UOM y cantidades estilo Test-2.',
+                trailing: OutlinedButton.icon(
+                  onPressed: () => setState(() {
+                    _packSizes = [
+                      ..._packSizes,
+                      const DocumentProductPackSize(
+                        unitType: '',
+                        quantity: null,
+                      ),
+                    ];
+                  }),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Agregar'),
+                ),
+                child: Column(
+                  children: _packSizes.asMap().entries.map((entry) {
+                    final index = entry.key;
+                    final packSize = entry.value;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              initialValue: packSize.unitType,
+                              decoration: const InputDecoration(
+                                labelText: 'Unit Type',
+                                border: OutlineInputBorder(),
+                              ),
+                              onChanged: (value) => setState(() {
+                                _packSizes[index] = DocumentProductPackSize(
+                                  unitType: value,
+                                  quantity: packSize.quantity,
+                                  otrosCostos: packSize.otrosCostos,
+                                );
+                              }),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextFormField(
+                              initialValue: packSize.quantity?.toString() ?? '',
+                              decoration: const InputDecoration(
+                                labelText: 'Cantidad',
+                                border: OutlineInputBorder(),
+                              ),
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                decimal: true,
+                              ),
+                              onChanged: (value) => setState(() {
+                                _packSizes[index] = DocumentProductPackSize(
+                                  unitType: packSize.unitType,
+                                  quantity: double.tryParse(value),
+                                  otrosCostos: packSize.otrosCostos,
+                                );
+                              }),
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: _packSizes.length <= 1
+                                ? null
+                                : () => setState(() {
+                                      _packSizes = List<DocumentProductPackSize>.from(
+                                        _packSizes,
+                                      )..removeAt(index);
+                                    }),
+                            icon: const Icon(Icons.delete_outline),
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(growable: false),
+                ),
+              ),
+              const SizedBox(height: 12),
+              _ConfigSectionCard(
+                title: 'Taxes & Costs',
+                subtitle: 'Compat fields usados por Test-2.',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        _TagChip(label: '${_taxes.length} impuestos'),
+                        _TagChip(label: '${_costs.length} costos'),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: _editTaxes,
+                          icon: const Icon(Icons.receipt_long_outlined),
+                          label: const Text('Impuestos'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () => setState(() {
+                            _costs = [
+                              ..._costs,
+                              const DocumentProductOtherCost(name: '', rate: 0),
+                            ];
+                          }),
+                          icon: const Icon(Icons.add_chart_outlined),
+                          label: const Text('Costo'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    ..._costs.asMap().entries.map((entry) {
+                      final index = entry.key;
+                      final cost = entry.value;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: TextFormField(
+                                initialValue: cost.name,
+                                decoration: const InputDecoration(
+                                  labelText: 'Nombre',
+                                  border: OutlineInputBorder(),
+                                ),
+                                onChanged: (value) => setState(() {
+                                  _costs[index] = DocumentProductOtherCost(
+                                    name: value,
+                                    rate: cost.rate,
+                                  );
+                                }),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: TextFormField(
+                                initialValue: cost.rate.toString(),
+                                decoration: const InputDecoration(
+                                  labelText: 'Rate',
+                                  border: OutlineInputBorder(),
+                                ),
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                  decimal: true,
+                                ),
+                                onChanged: (value) => setState(() {
+                                  _costs[index] = DocumentProductOtherCost(
+                                    name: cost.name,
+                                    rate: double.tryParse(value) ?? 0,
+                                  );
+                                }),
+                              ),
+                            ),
+                            IconButton(
+                              onPressed: () => setState(() {
+                                _costs = List<DocumentProductOtherCost>.from(
+                                  _costs,
+                                )..removeAt(index);
+                              }),
+                              icon: const Icon(Icons.delete_outline),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: _isSaving ? null : _save,
+          child: Text(_isSaving ? 'Guardando...' : 'Guardar'),
+        ),
+      ],
+    );
+  }
+}
+
+class _MappingProductCompatDialog extends StatefulWidget {
+  const _MappingProductCompatDialog({
+    required this.service,
+    required this.product,
+  });
+
+  final DocumentIntelligenceService service;
+  final DocumentProductCandidate product;
+
+  @override
+  State<_MappingProductCompatDialog> createState() =>
+      _MappingProductCompatDialogState();
+}
+
+class _MappingProductCompatDialogState
+    extends State<_MappingProductCompatDialog> {
+  late List<DocumentProductTaxRule> _taxes;
+  late List<DocumentProductOtherCost> _costs;
+  bool _isSaving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _taxes = List<DocumentProductTaxRule>.from(
+      widget.product.impuestosAdicionales,
+    );
+    _costs = List<DocumentProductOtherCost>.from(widget.product.otrosCostos);
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      _isSaving = true;
+      _error = null;
+    });
+    try {
+      await widget.service.updateMappingProductCompat(
+        productId: widget.product.id,
+        impuestosAdicionales: _taxes,
+        otrosCostos: _costs,
+      );
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'No se pudo guardar el producto: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSaving = false;
+        });
+      }
+    }
+  }
+
+  void _editTaxes() async {
+    final controller = TextEditingController(
+      text: _taxes.map((tax) => tax.tipoImp).join(','),
+    );
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Impuestos del producto'),
+        content: TextField(
+          controller: controller,
+          decoration: const InputDecoration(
+            labelText: 'Códigos separados por coma',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(null),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(controller.text),
+            child: const Text('Guardar'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (result == null) return;
+    setState(() {
+      _taxes = result
+          .split(',')
+          .map((item) => int.tryParse(item.trim()))
+          .whereType<int>()
+          .map((tipoImp) => DocumentProductTaxRule(tipoImp: tipoImp))
+          .toList(growable: false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Compat producto'),
+      content: SizedBox(
+        width: 720,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                widget.product.name,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                _ErrorBanner(message: _error!),
+              ],
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _TagChip(label: '${_taxes.length} impuestos'),
+                  _TagChip(label: '${_costs.length} costos'),
+                ],
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: _editTaxes,
+                icon: const Icon(Icons.receipt_long_outlined),
+                label: const Text('Editar impuestos'),
+              ),
+              const SizedBox(height: 12),
+              ..._costs.asMap().entries.map((entry) {
+                final index = entry.key;
+                final cost = entry.value;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          initialValue: cost.name,
+                          decoration: const InputDecoration(
+                            labelText: 'Nombre',
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (value) => setState(() {
+                            _costs[index] = DocumentProductOtherCost(
+                              name: value,
+                              rate: cost.rate,
+                            );
+                          }),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextFormField(
+                          initialValue: cost.rate.toString(),
+                          decoration: const InputDecoration(
+                            labelText: 'Rate',
+                            border: OutlineInputBorder(),
+                          ),
+                          keyboardType:
+                              const TextInputType.numberWithOptions(decimal: true),
+                          onChanged: (value) => setState(() {
+                            _costs[index] = DocumentProductOtherCost(
+                              name: cost.name,
+                              rate: double.tryParse(value) ?? 0,
+                            );
+                          }),
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => setState(() {
+                          _costs = List<DocumentProductOtherCost>.from(_costs)
+                            ..removeAt(index);
+                        }),
+                        icon: const Icon(Icons.delete_outline),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+              OutlinedButton.icon(
+                onPressed: () => setState(() {
+                  _costs = [
+                    ..._costs,
+                    const DocumentProductOtherCost(name: '', rate: 0),
+                  ];
+                }),
+                icon: const Icon(Icons.add),
+                label: const Text('Agregar costo'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: _isSaving ? null : _save,
+          child: Text(_isSaving ? 'Guardando...' : 'Guardar'),
+        ),
+      ],
     );
   }
 }

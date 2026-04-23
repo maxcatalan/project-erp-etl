@@ -615,6 +615,232 @@ class DocumentIntelligenceService {
         .toList(growable: false);
   }
 
+  Future<List<DocumentMappingProductRecord>> listMappingProducts({
+    String search = '',
+    int limit = 200,
+  }) async {
+    final trimmed = search.trim();
+    List<Map<String, dynamic>> productRows;
+    if (trimmed.isEmpty) {
+      productRows = await _databaseService.select(
+        'products',
+        orderBy: 'updated_at',
+        descending: true,
+        limit: limit,
+      );
+    } else {
+      final tokens = trimmed
+          .split(RegExp(r'\s+'))
+          .where((token) => token.trim().isNotEmpty)
+          .take(5)
+          .toList(growable: false);
+      productRows = await _databaseService.searchRecordsMultiToken(
+        'products',
+        ['name', 'sku', 'barcode', 'supplier_code', 'manufacturer_sku'],
+        tokens,
+        limit: limit,
+      );
+    }
+
+    final products = productRows
+        .map(DocumentProductCandidate.fromJson)
+        .where((product) => product.id.isNotEmpty)
+        .toList(growable: false);
+    if (products.isEmpty) return const <DocumentMappingProductRecord>[];
+
+    final productIds = products.map((product) => product.id).toList(growable: false);
+    final aliasRows = List<Map<String, dynamic>>.from(
+      (await _client
+          .from('document_product_aliases')
+          .select()
+          .inFilter('product_id', productIds)
+          .order('is_primary', ascending: false)
+          .order('updated_at', ascending: false)) as List,
+    );
+
+    final aliasesByProduct = <String, List<DocumentProductVendorAlias>>{};
+    for (final row in aliasRows) {
+      final productId = row['product_id']?.toString();
+      if (productId == null || productId.isEmpty) continue;
+      aliasesByProduct.putIfAbsent(productId, () => <DocumentProductVendorAlias>[]);
+      aliasesByProduct[productId]!.add(
+        DocumentProductVendorAlias.fromJson({
+          'id': row['id'],
+          'name': row['alias'],
+          'supplierId': row['supplier_id'],
+          'supplier': row['supplier_name'],
+          'supplierCode': row['supplier_code'],
+          'method': row['method'],
+          'isPrimary': row['is_primary'],
+          'impuestosAdicionales': row['impuestos_adicionales'],
+          'packSizes': row['pack_sizes'],
+          'otrosCostos': row['otros_costos'],
+        }),
+      );
+    }
+
+    final records = products
+        .map(
+          (product) => DocumentMappingProductRecord(
+            product: product,
+            aliases: aliasesByProduct[product.id] ?? product.vendorNames,
+          ),
+        )
+        .toList(growable: false);
+
+    if (trimmed.isEmpty) return records;
+    final queryLower = trimmed.toLowerCase();
+    return records.where((record) {
+      final product = record.product;
+      final productMatches = [
+        product.name,
+        product.sku,
+        product.supplierCode ?? '',
+        product.supplierName ?? '',
+      ].any((value) => value.toLowerCase().contains(queryLower));
+      if (productMatches) return true;
+      return record.aliases.any((alias) {
+        return [
+          alias.name,
+          alias.supplier,
+          alias.supplierCode ?? '',
+          alias.method,
+        ].any((value) => value.toLowerCase().contains(queryLower));
+      });
+    }).toList(growable: false);
+  }
+
+  Future<void> saveMappingAlias({
+    String? id,
+    required String productId,
+    String? supplierId,
+    String? supplierName,
+    required String alias,
+    String? supplierCode,
+    String? method,
+    bool isPrimary = false,
+    List<DocumentProductPackSize> packSizes = const <DocumentProductPackSize>[],
+    List<DocumentProductTaxRule> impuestosAdicionales =
+        const <DocumentProductTaxRule>[],
+    List<DocumentProductOtherCost> otrosCostos =
+        const <DocumentProductOtherCost>[],
+  }) async {
+    final tenantId = await _tenantService.getTenantId();
+    if (tenantId == null) {
+      throw StateError('No se pudo obtener tenant_id.');
+    }
+
+    final normalizedAlias = alias.trim();
+    if (normalizedAlias.isEmpty) {
+      throw StateError('El alias no puede quedar vacío.');
+    }
+
+    final normalizedPackSizes = packSizes.isEmpty
+        ? const <DocumentProductPackSize>[
+            DocumentProductPackSize(unitType: '', quantity: null),
+          ]
+        : packSizes;
+
+    final payload = {
+      'tenant_id': tenantId,
+      'product_id': productId,
+      'supplier_id': supplierId,
+      'supplier_name': supplierName,
+      'alias': normalizedAlias,
+      'supplier_code': supplierCode,
+      'method': method?.trim().isEmpty == true ? null : method,
+      'alias_type': 'vendor_name',
+      'is_primary': isPrimary,
+      'pack_sizes': normalizedPackSizes
+          .map(
+            (packSize) => {
+              'unitType': packSize.unitType,
+              'quantity': packSize.quantity,
+              'otrosCostos': packSize.otrosCostos
+                  .map((cost) => {
+                        'name': cost.name,
+                        'rate': cost.rate,
+                      })
+                  .toList(growable: false),
+            },
+          )
+          .toList(growable: false),
+      'impuestos_adicionales': impuestosAdicionales
+          .map((tax) => {'tipoImp': tax.tipoImp})
+          .toList(growable: false),
+      'otros_costos': otrosCostos
+          .map((cost) => {'name': cost.name, 'rate': cost.rate})
+          .toList(growable: false),
+      'alias_payload': {
+        'id': id,
+        'name': normalizedAlias,
+        'supplierId': supplierId,
+        'supplier': supplierName ?? '',
+        'supplierCode': supplierCode,
+        'method': method ?? '',
+        'isPrimary': isPrimary,
+        'impuestosAdicionales': impuestosAdicionales
+            .map((tax) => {'tipoImp': tax.tipoImp})
+            .toList(growable: false),
+        'packSizes': normalizedPackSizes
+            .map(
+              (packSize) => {
+                'unitType': packSize.unitType,
+                'quantity': packSize.quantity,
+                'otrosCostos': packSize.otrosCostos
+                    .map((cost) => {
+                          'name': cost.name,
+                          'rate': cost.rate,
+                        })
+                    .toList(growable: false),
+              },
+            )
+            .toList(growable: false),
+        'otrosCostos': otrosCostos
+            .map((cost) => {'name': cost.name, 'rate': cost.rate})
+            .toList(growable: false),
+      },
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    };
+
+    if (isPrimary) {
+      await _client
+          .from('document_product_aliases')
+          .update({'is_primary': false})
+          .eq('product_id', productId)
+          .eq('alias_type', 'vendor_name');
+    }
+
+    if (id != null && id.isNotEmpty) {
+      await _client.from('document_product_aliases').update(payload).eq('id', id);
+      return;
+    }
+
+    await _client.from('document_product_aliases').insert(payload);
+  }
+
+  Future<void> deleteMappingAlias(String id) async {
+    await _client.from('document_product_aliases').delete().eq('id', id);
+  }
+
+  Future<void> updateMappingProductCompat({
+    required String productId,
+    List<DocumentProductTaxRule> impuestosAdicionales =
+        const <DocumentProductTaxRule>[],
+    List<DocumentProductOtherCost> otrosCostos =
+        const <DocumentProductOtherCost>[],
+  }) async {
+    await _databaseService.update('products', productId, {
+      'impuestos_adicionales': impuestosAdicionales
+          .map((tax) => {'tipoImp': tax.tipoImp})
+          .toList(growable: false),
+      'otros_costos': otrosCostos
+          .map((cost) => {'name': cost.name, 'rate': cost.rate})
+          .toList(growable: false),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    });
+  }
+
   Future<DocumentLineMatch> resolveLineMatch({
     required String matchId,
     required DocumentProductCandidate product,
@@ -1554,7 +1780,11 @@ Forma exacta:
     String? supplierId,
     required SupplierDocumentMethod method,
   }) async {
-    final products = await _databaseService.select('products', fetchAll: true);
+    final productRows = await _databaseService.select('products', fetchAll: true);
+    final products = productRows
+        .map(DocumentProductCandidate.fromJson)
+        .where((product) => product.id.isNotEmpty)
+        .toList(growable: false);
 
     dynamic aliasQuery = _client.from('document_product_aliases').select();
     if (supplierId != null && supplierId.isNotEmpty) {
@@ -1568,24 +1798,52 @@ Forma exacta:
     }).toList(growable: false);
 
     final aliasesByProduct = <String, List<_DocumentProductAlias>>{};
-    for (final row in aliasRows) {
-      final productId = row['product_id']?.toString();
-      final alias = row['alias']?.toString().trim() ?? '';
-      if (productId == null || productId.isEmpty || alias.isEmpty) continue;
-      aliasesByProduct.putIfAbsent(productId, () => <_DocumentProductAlias>[]);
-      aliasesByProduct[productId]!.add(
+    void addAlias(
+      String productId,
+      String aliasValue, {
+      String? supplierCode,
+    }) {
+      final normalized = aliasValue.trim();
+      if (productId.isEmpty || normalized.isEmpty) return;
+      final entries =
+          aliasesByProduct.putIfAbsent(productId, () => <_DocumentProductAlias>[]);
+      final exists = entries.any(
+        (entry) => entry.alias.toLowerCase() == normalized.toLowerCase(),
+      );
+      if (exists) return;
+      entries.add(
         _DocumentProductAlias(
-          alias: alias,
-          supplierCode: row['supplier_code']?.toString(),
+          alias: normalized,
+          supplierCode: supplierCode,
         ),
       );
     }
 
+    for (final product in products) {
+      for (final alias in product.vendorNames) {
+        final aliasMethod = alias.method.trim().toLowerCase();
+        if (aliasMethod.isNotEmpty && aliasMethod != method.name) continue;
+        addAlias(
+          product.id,
+          alias.name,
+          supplierCode: product.supplierCode,
+        );
+      }
+    }
+
+    for (final row in aliasRows) {
+      final productId = row['product_id']?.toString();
+      final alias = row['alias']?.toString().trim() ?? '';
+      if (productId == null || productId.isEmpty || alias.isEmpty) continue;
+      addAlias(
+        productId,
+        alias,
+        supplierCode: row['supplier_code']?.toString(),
+      );
+    }
+
     return _DocumentMatchContext(
-      products: products
-          .map(DocumentProductCandidate.fromJson)
-          .where((product) => product.id.isNotEmpty)
-          .toList(growable: false),
+      products: products,
       aliasesByProduct: aliasesByProduct,
     );
   }
@@ -1731,15 +1989,60 @@ Forma exacta:
       final ingestion = await getIngestionById(match.ingestionId);
       final tenantId = await _tenantService.getTenantId();
       if (tenantId == null) return;
+      dynamic existingQuery = _client
+          .from('document_product_aliases')
+          .select()
+          .eq('tenant_id', tenantId)
+          .eq('product_id', product.id)
+          .eq('alias', alias);
+      if (ingestion?.supplierId != null && ingestion!.supplierId!.isNotEmpty) {
+        existingQuery = existingQuery.eq('supplier_id', ingestion.supplierId!);
+      }
+      final existingRows =
+          List<Map<String, dynamic>>.from((await existingQuery.limit(1)) as List);
+      final existing = existingRows.isEmpty ? null : existingRows.first;
+
       await _client.from('document_product_aliases').upsert({
         'tenant_id': tenantId,
         'supplier_id': ingestion?.supplierId,
+        'supplier_name': ingestion?.displaySupplierName,
         'product_id': product.id,
         'alias': alias,
-        'supplier_code': product.sku,
+        'supplier_code': product.supplierCode ?? product.sku,
         'method': ingestion == null
             ? null
             : _methodForSourceType(ingestion.sourceType).name,
+        'pack_sizes': existing?['pack_sizes'] ??
+            const <Map<String, dynamic>>[
+              <String, dynamic>{
+                'unitType': '',
+                'quantity': null,
+                'otrosCostos': <Map<String, dynamic>>[],
+              },
+            ],
+        'impuestos_adicionales':
+            existing?['impuestos_adicionales'] ?? const <Map<String, dynamic>>[],
+        'otros_costos':
+            existing?['otros_costos'] ?? const <Map<String, dynamic>>[],
+        'alias_payload': {
+          'name': alias,
+          'supplier': ingestion?.displaySupplierName ?? '',
+          'method': ingestion == null
+              ? ''
+              : _methodForSourceType(ingestion.sourceType).name,
+          'impuestosAdicionales':
+              existing?['impuestos_adicionales'] ?? const <Map<String, dynamic>>[],
+          'packSizes': existing?['pack_sizes'] ??
+              const <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'unitType': '',
+                  'quantity': null,
+                  'otrosCostos': <Map<String, dynamic>>[],
+                },
+              ],
+          'otrosCostos':
+              existing?['otros_costos'] ?? const <Map<String, dynamic>>[],
+        },
         'confidence': match.matchScore ?? 1,
         'source': 'manual_match',
         'updated_at': DateTime.now().toUtc().toIso8601String(),
