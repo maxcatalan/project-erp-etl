@@ -26,7 +26,10 @@ class _DocumentIntelligencePageState extends State<DocumentIntelligencePage> {
   List<DocumentIngestion> _ingestions = const <DocumentIngestion>[];
   List<DocumentIntelligenceSupplierOverview> _suppliers =
       const <DocumentIntelligenceSupplierOverview>[];
+  List<DocumentIntelligenceErpProfile> _erps =
+      const <DocumentIntelligenceErpProfile>[];
   String? _selectedSupplierId;
+  String? _selectedErpId;
 
   @override
   void initState() {
@@ -44,14 +47,27 @@ class _DocumentIntelligencePageState extends State<DocumentIntelligencePage> {
       final results = await Future.wait([
         _service.listIngestions(),
         _service.listSupplierOverviews(limit: 200),
+        _service.listErpProfiles(),
+        _service.getDefaultErpId(),
       ]);
       if (!mounted) return;
+      final erps = results[2] as List<DocumentIntelligenceErpProfile>;
+      final defaultErpId = results[3] as String?;
       setState(() {
         _ingestions = results[0] as List<DocumentIngestion>;
         _suppliers = results[1] as List<DocumentIntelligenceSupplierOverview>;
+        _erps = erps;
         if (_selectedSupplierId != null &&
             !_suppliers.any((supplier) => supplier.id == _selectedSupplierId)) {
           _selectedSupplierId = null;
+        }
+        final existingErpStillValid = _selectedErpId != null &&
+            erps.any((erp) => erp.id == _selectedErpId);
+        if (!existingErpStillValid) {
+          _selectedErpId = defaultErpId != null &&
+                  erps.any((erp) => erp.id == defaultErpId)
+              ? defaultErpId
+              : (erps.isNotEmpty ? erps.first.id : null);
         }
       });
     } catch (error) {
@@ -118,6 +134,7 @@ class _DocumentIntelligencePageState extends State<DocumentIntelligencePage> {
         filename: pickedFile.name,
         mimeType: mimeType,
         supplierId: selectedSupplier?.id,
+        erpId: _selectedErpId,
         supplierName: selectedSupplier?.name,
       );
 
@@ -272,6 +289,31 @@ class _DocumentIntelligencePageState extends State<DocumentIntelligencePage> {
                   ? null
                   : (value) => setState(() {
                         _selectedSupplierId = value;
+                      }),
+            ),
+            const SizedBox(height: 18),
+          ],
+          if (_erps.isNotEmpty) ...[
+            DropdownButtonFormField<String?>(
+              initialValue: _selectedErpId,
+              decoration: const InputDecoration(
+                labelText: 'ERP destino',
+                helperText:
+                    'Compat Test-2: la plantilla se resuelve por proveedor + ERP + método.',
+                border: OutlineInputBorder(),
+              ),
+              items: _erps
+                  .map(
+                    (erp) => DropdownMenuItem<String?>(
+                      value: erp.id,
+                      child: Text(erp.isDefault ? '${erp.name} (default)' : erp.name),
+                    ),
+                  )
+                  .toList(growable: false),
+              onChanged: _isProcessing
+                  ? null
+                  : (value) => setState(() {
+                        _selectedErpId = value;
                       }),
             ),
             const SizedBox(height: 18),

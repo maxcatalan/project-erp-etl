@@ -281,34 +281,143 @@ class DocumentIntelligenceDataSourcePage extends StatelessWidget {
   }
 }
 
-class DocumentIntelligenceErpConfigPage extends StatelessWidget {
+class DocumentIntelligenceErpConfigPage extends StatefulWidget {
   const DocumentIntelligenceErpConfigPage({super.key});
 
   @override
+  State<DocumentIntelligenceErpConfigPage> createState() =>
+      _DocumentIntelligenceErpConfigPageState();
+}
+
+class _DocumentIntelligenceErpConfigPageState
+    extends State<DocumentIntelligenceErpConfigPage> {
+  final DocumentIntelligenceService _service = DocumentIntelligenceService();
+
+  bool _isLoading = true;
+  String? _errorMessage;
+  List<DocumentIntelligenceErpProfile> _erps =
+      const <DocumentIntelligenceErpProfile>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      final erps = await _service.listErpProfiles();
+      if (!mounted) return;
+      setState(() {
+        _erps = erps;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'No se pudieron cargar los ERP: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _openDialog({DocumentIntelligenceErpProfile? erp}) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => _ErpEditorDialog(
+        service: _service,
+        erp: erp,
+      ),
+    );
+    if (saved == true) {
+      await _load();
+    }
+  }
+
+  Future<void> _setDefault(String erpId) async {
+    try {
+      await _service.saveDefaultErpId(erpId);
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'No se pudo guardar ERP default: $error';
+      });
+    }
+  }
+
+  Future<void> _delete(DocumentIntelligenceErpProfile erp) async {
+    try {
+      await _service.deleteErpProfile(erp.id);
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'No se pudo eliminar ERP: $error';
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return const _WorkspaceSectionPage(
+    return MainLayout(
       title: 'ERP',
-      originRoute: '/erp',
-      description:
-          'En Test-2 este submódulo definía columnas de exportación por ERP. En esta integración el destino ya es este ERP, así que el enfoque cambia desde “exportar” a “normalizar e importar”.',
-      bullets: [
-        'El output se persiste en `document_ingestions.normalized_payload`.',
-        'El siguiente paso natural es crear borradores de compra desde el payload normalizado.',
-        'El submódulo se mantiene visible para reflejar la arquitectura completa del producto original.',
-      ],
-      metricBuilder: _summaryMetrics,
-      quickLinks: [
-        _QuickLinkData(
-          title: 'Facturas de Compra',
-          route: '/purchases',
-          icon: Icons.receipt_long_outlined,
+      child: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            const _PageIntro(
+              title: 'ERP',
+              description:
+                  'Compat Test-2: cada ERP define sus columnas de salida y uno puede quedar como default para Read & Transform.',
+              originRoute: '/erp',
+            ),
+            const SizedBox(height: 16),
+            if (_isLoading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 48),
+                child: Center(child: BrandedLoading()),
+              )
+            else ...[
+              if (_errorMessage != null) ...[
+                _ErrorBanner(message: _errorMessage!),
+                const SizedBox(height: 16),
+              ],
+              FilledButton.icon(
+                onPressed: () => _openDialog(),
+                icon: const Icon(Icons.add),
+                label: const Text('Crear ERP'),
+              ),
+              const SizedBox(height: 16),
+              if (_erps.isEmpty)
+                const _EmptyPanel(
+                  title: 'No hay ERP configurados',
+                  description:
+                      'Crea al menos uno para que Extraction Config sea compatible con Test-2.',
+                )
+              else
+                ..._erps.map((erp) => Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: _ErpCard(
+                        erp: erp,
+                        onSetDefault: () => _setDefault(erp.id),
+                        onEdit: () => _openDialog(erp: erp),
+                        onDelete: () => _delete(erp),
+                      ),
+                    )),
+            ],
+          ],
         ),
-        _QuickLinkData(
-          title: 'Dashboard del Módulo',
-          route: '/document-intelligence',
-          icon: Icons.dashboard_outlined,
-        ),
-      ],
+      ),
     );
   }
 }
@@ -327,8 +436,9 @@ class _DocumentIntelligenceVendorPageState
 
   bool _isLoading = true;
   String? _errorMessage;
-  List<DocumentIntelligenceSupplierOverview> _suppliers =
-      const <DocumentIntelligenceSupplierOverview>[];
+  List<DocumentIntelligenceVendorProfile> _vendors =
+      const <DocumentIntelligenceVendorProfile>[];
+  String _myCompanyRut = '';
 
   @override
   void initState() {
@@ -343,10 +453,14 @@ class _DocumentIntelligenceVendorPageState
     });
 
     try {
-      final suppliers = await _service.listSupplierOverviews();
+      final results = await Future.wait([
+        _service.listVendorProfiles(),
+        _service.getMyCompanyRut(),
+      ]);
       if (!mounted) return;
       setState(() {
-        _suppliers = suppliers;
+        _vendors = results[0] as List<DocumentIntelligenceVendorProfile>;
+        _myCompanyRut = (results[1] as String?) ?? '';
       });
     } catch (error) {
       if (!mounted) return;
@@ -403,29 +517,101 @@ class _DocumentIntelligenceVendorPageState
                 ],
               ),
               const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: TextEditingController(text: _myCompanyRut)
+                        ..selection = TextSelection.collapsed(
+                          offset: _myCompanyRut.length,
+                        ),
+                      decoration: const InputDecoration(
+                        labelText: 'My Company RUT',
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (value) => _myCompanyRut = value,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  FilledButton(
+                    onPressed: () async {
+                      try {
+                        await _service.saveMyCompanyRut(_myCompanyRut);
+                        await _load();
+                      } catch (error) {
+                        if (!mounted) return;
+                        setState(() {
+                          _errorMessage = 'No se pudo guardar RUT: $error';
+                        });
+                      }
+                    },
+                    child: const Text('Guardar RUT'),
+                  ),
+                  const SizedBox(width: 12),
+                  FilledButton.icon(
+                    onPressed: () => _openVendorDialog(),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Configurar vendor'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
               Text(
-                '${_suppliers.length} proveedores visibles',
+                '${_vendors.length} vendors visibles',
                 style: Theme.of(context).textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),
               ),
               const SizedBox(height: 12),
-              if (_suppliers.isEmpty)
+              if (_vendors.isEmpty)
                 const _EmptyPanel(
                   title: 'Todavía no hay proveedores',
                   description:
                       'Crea proveedores en Compras para usar este submódulo con configuración por método.',
                 )
               else
-                ..._suppliers.map((supplier) => Padding(
+                ..._vendors.map((vendor) => Padding(
                       padding: const EdgeInsets.only(bottom: 12),
-                      child: _SupplierOverviewCard(supplier: supplier),
+                      child: _VendorProfileCard(
+                        vendor: vendor,
+                        onEdit: () => _openVendorDialog(vendor: vendor),
+                        onDelete: vendor.id.isEmpty
+                            ? null
+                            : () => _deleteVendor(vendor),
+                      ),
                     )),
             ],
           ],
         ),
       ),
     );
+  }
+
+  Future<void> _openVendorDialog({
+    DocumentIntelligenceVendorProfile? vendor,
+  }) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => _VendorEditorDialog(
+        service: _service,
+        vendor: vendor,
+      ),
+    );
+    if (saved == true) {
+      await _load();
+    }
+  }
+
+  Future<void> _deleteVendor(DocumentIntelligenceVendorProfile vendor) async {
+    try {
+      await _service.deleteVendorProfile(vendor.id);
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'No se pudo eliminar vendor: $error';
+      });
+    }
   }
 }
 
@@ -446,6 +632,8 @@ class _DocumentIntelligenceExtractionConfigPageState
   List<SupplierDocumentConfig> _configs = const <SupplierDocumentConfig>[];
   Map<String, DocumentIntelligenceSupplierOverview> _suppliersById =
       const <String, DocumentIntelligenceSupplierOverview>{};
+  Map<String, DocumentIntelligenceErpProfile> _erpsById =
+      const <String, DocumentIntelligenceErpProfile>{};
 
   @override
   void initState() {
@@ -463,14 +651,19 @@ class _DocumentIntelligenceExtractionConfigPageState
       final results = await Future.wait([
         _service.listSupplierConfigs(),
         _service.listSupplierOverviews(limit: 200),
+        _service.listErpProfiles(),
       ]);
       if (!mounted) return;
       final suppliers =
           (results[1] as List<DocumentIntelligenceSupplierOverview>);
+      final erps = (results[2] as List<DocumentIntelligenceErpProfile>);
       setState(() {
         _configs = results[0] as List<SupplierDocumentConfig>;
         _suppliersById = {
           for (final supplier in suppliers) supplier.id: supplier,
+        };
+        _erpsById = {
+          for (final erp in erps) erp.id: erp,
         };
       });
     } catch (error) {
@@ -550,11 +743,15 @@ class _DocumentIntelligenceExtractionConfigPageState
               else
                 ..._configs.map((config) {
                   final supplier = _suppliersById[config.supplierId];
+                  final erpName = config.erpId == null
+                      ? 'ERP sin definir'
+                      : (_erpsById[config.erpId!]?.name ?? 'ERP desconocido');
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 12),
                     child: _ConfigCard(
                       config: config,
                       supplierName: supplier?.name ?? 'Proveedor desconocido',
+                      erpName: erpName,
                       onEdit: () => _openConfigDialog(config: config),
                       onDelete: () => _deleteConfig(config),
                     ),
@@ -572,6 +769,7 @@ class _DocumentIntelligenceExtractionConfigPageState
       context: context,
       builder: (context) => _ConfigEditorDialog(
         suppliers: _suppliersById.values.toList(growable: false),
+        erps: _erpsById.values.toList(growable: false),
         config: config,
         service: _service,
       ),
@@ -734,8 +932,10 @@ class _DocumentIntelligenceMatchingPageState
 
   bool _isLoading = true;
   String? _errorMessage;
-  List<DocumentLineMatch> _matches = const <DocumentLineMatch>[];
+  List<DocumentLineMatchReview> _reviews = const <DocumentLineMatchReview>[];
+  DocumentMatchingConfig _matchingConfig = const DocumentMatchingConfig();
   bool _isResolving = false;
+  bool _isSavingConfig = false;
 
   @override
   void initState() {
@@ -750,10 +950,14 @@ class _DocumentIntelligenceMatchingPageState
     });
 
     try {
-      final matches = await _service.listLineMatches(limit: 120);
+      final results = await Future.wait([
+        _service.listLineMatchReviews(limit: 120),
+        _service.getMatchingConfig(),
+      ]);
       if (!mounted) return;
       setState(() {
-        _matches = matches;
+        _reviews = results[0] as List<DocumentLineMatchReview>;
+        _matchingConfig = results[1] as DocumentMatchingConfig;
       });
     } catch (error) {
       if (!mounted) return;
@@ -771,11 +975,11 @@ class _DocumentIntelligenceMatchingPageState
 
   @override
   Widget build(BuildContext context) {
-    final unresolved = _matches
-        .where((match) => match.resolutionStatus == 'unmatched')
+    final unresolved = _reviews
+        .where((review) => review.match.resolutionStatus == 'unmatched')
         .toList(growable: false);
-    final matched = _matches
-        .where((match) => match.resolutionStatus == 'matched')
+    final matched = _reviews
+        .where((review) => review.match.resolutionStatus == 'matched')
         .toList(growable: false);
 
     return MainLayout(
@@ -837,7 +1041,15 @@ class _DocumentIntelligenceMatchingPageState
                 ],
               ),
               const SizedBox(height: 16),
-              if (_matches.isEmpty)
+              _MatchingConfigCard(
+                config: _matchingConfig,
+                isSaving: _isSavingConfig,
+                onConfigChanged: (config) =>
+                    setState(() => _matchingConfig = config),
+                onSave: _saveMatchingConfig,
+              ),
+              const SizedBox(height: 16),
+              if (_reviews.isEmpty)
                 const _EmptyPanel(
                   title: 'No hay matching todavía',
                   description:
@@ -858,15 +1070,22 @@ class _DocumentIntelligenceMatchingPageState
                         'Todas las líneas listadas actualmente ya tienen algún estado de resolución.',
                   )
                 else
-                  ...unresolved.take(20).map((match) => Padding(
+                  ...unresolved.take(20).map((review) => Padding(
                         padding: const EdgeInsets.only(bottom: 12),
                         child: _LineMatchCard(
-                          match: match,
+                          match: review.match,
+                          review: review,
                           onResolve: _isResolving
                               ? null
-                              : () => _openResolveDialog(match),
+                              : () => _openResolveDialog(review),
+                          onAcceptSuggested: _isResolving ||
+                                  review.bestCandidate == null
+                              ? null
+                              : () => _acceptSuggestion(review),
                           onIgnore:
-                              _isResolving ? null : () => _ignoreMatch(match),
+                              _isResolving
+                                  ? null
+                                  : () => _ignoreMatch(review.match),
                         ),
                       )),
               ],
@@ -877,15 +1096,44 @@ class _DocumentIntelligenceMatchingPageState
     );
   }
 
-  Future<void> _openResolveDialog(DocumentLineMatch match) async {
+  Future<void> _openResolveDialog(DocumentLineMatchReview review) async {
     final resolved = await showDialog<bool>(
       context: context,
       builder: (context) => _ProductResolveDialog(
         service: _service,
-        match: match,
+        review: review,
       ),
     );
     if (resolved == true) await _load();
+  }
+
+  Future<void> _acceptSuggestion(DocumentLineMatchReview review) async {
+    final candidate = review.bestCandidate;
+    if (candidate == null) return;
+    setState(() {
+      _isResolving = true;
+      _errorMessage = null;
+    });
+    try {
+      await _service.resolveLineMatch(
+        matchId: review.match.id,
+        product: candidate.product,
+        score: candidate.score,
+        notes: 'Aceptado desde sugerencia OCR',
+      );
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'No se pudo aceptar sugerencia: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isResolving = false;
+        });
+      }
+    }
   }
 
   Future<void> _ignoreMatch(DocumentLineMatch match) async {
@@ -908,6 +1156,194 @@ class _DocumentIntelligenceMatchingPageState
         });
       }
     }
+  }
+
+  Future<void> _saveMatchingConfig() async {
+    setState(() {
+      _isSavingConfig = true;
+      _errorMessage = null;
+    });
+    try {
+      await _service.saveMatchingConfig(_matchingConfig);
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'No se pudo guardar reglas: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSavingConfig = false;
+        });
+      }
+    }
+  }
+}
+
+class _MatchingConfigCard extends StatelessWidget {
+  const _MatchingConfigCard({
+    required this.config,
+    required this.isSaving,
+    required this.onConfigChanged,
+    required this.onSave,
+  });
+
+  final DocumentMatchingConfig config;
+  final bool isSaving;
+  final ValueChanged<DocumentMatchingConfig> onConfigChanged;
+  final VoidCallback onSave;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: Theme.of(context)
+              .colorScheme
+              .outlineVariant
+              .withValues(alpha: 0.45),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Reglas matching',
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Paridad Test-2: umbrales, guardrails y fuentes de candidatos.',
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                SizedBox(
+                  width: 220,
+                  child: TextFormField(
+                    initialValue: config.autoMatchThreshold.toStringAsFixed(2),
+                    decoration: const InputDecoration(
+                      labelText: 'Auto match threshold',
+                      border: OutlineInputBorder(),
+                    ),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    onChanged: (value) => onConfigChanged(
+                      config.copyWith(
+                        autoMatchThreshold:
+                            double.tryParse(value) ?? config.autoMatchThreshold,
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 220,
+                  child: TextFormField(
+                    initialValue: config.reviewThreshold.toStringAsFixed(2),
+                    decoration: const InputDecoration(
+                      labelText: 'Review threshold',
+                      border: OutlineInputBorder(),
+                    ),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    onChanged: (value) => onConfigChanged(
+                      config.copyWith(
+                        reviewThreshold:
+                            double.tryParse(value) ?? config.reviewThreshold,
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 220,
+                  child: TextFormField(
+                    initialValue: config.minGapToSecondBest.toStringAsFixed(2),
+                    decoration: const InputDecoration(
+                      labelText: 'Gap to second best',
+                      border: OutlineInputBorder(),
+                    ),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    onChanged: (value) => onConfigChanged(
+                      config.copyWith(
+                        minGapToSecondBest:
+                            double.tryParse(value) ??
+                                config.minGapToSecondBest,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 16,
+              runSpacing: 8,
+              children: [
+                FilterChip(
+                  label: const Text('Nombre producto'),
+                  selected: config.includeProductName,
+                  onSelected: (value) =>
+                      onConfigChanged(config.copyWith(includeProductName: value)),
+                ),
+                FilterChip(
+                  label: const Text('Alias vendor'),
+                  selected: config.includeVendorAliases,
+                  onSelected: (value) => onConfigChanged(
+                    config.copyWith(includeVendorAliases: value),
+                  ),
+                ),
+                FilterChip(
+                  label: const Text('Bloquear conflicto numerico'),
+                  selected: config.blockAutoIfNumericConflict,
+                  onSelected: (value) => onConfigChanged(
+                    config.copyWith(blockAutoIfNumericConflict: value),
+                  ),
+                ),
+                FilterChip(
+                  label: const Text('Bloquear conflicto unidad'),
+                  selected: config.blockAutoIfUnitConflict,
+                  onSelected: (value) => onConfigChanged(
+                    config.copyWith(blockAutoIfUnitConflict: value),
+                  ),
+                ),
+                FilterChip(
+                  label: const Text('Aprender alias manual'),
+                  selected: config.autoSaveAliasOnManualConfirm,
+                  onSelected: (value) => onConfigChanged(
+                    config.copyWith(autoSaveAliasOnManualConfirm: value),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton.icon(
+                onPressed: isSaving ? null : onSave,
+                icon: const Icon(Icons.save_outlined),
+                label: Text(isSaving ? 'Guardando...' : 'Guardar reglas'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -1541,10 +1977,94 @@ class _ErrorBanner extends StatelessWidget {
   }
 }
 
-class _SupplierOverviewCard extends StatelessWidget {
-  const _SupplierOverviewCard({required this.supplier});
+class _VendorProfileCard extends StatelessWidget {
+  const _VendorProfileCard({
+    required this.vendor,
+    this.onEdit,
+    this.onDelete,
+  });
 
-  final DocumentIntelligenceSupplierOverview supplier;
+  final DocumentIntelligenceVendorProfile vendor;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final methods = vendor.methods.keys.toList()..sort();
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: Theme.of(context)
+              .colorScheme
+              .outlineVariant
+              .withValues(alpha: 0.45),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.storefront_outlined),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    vendor.name,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(vendor.invoiceName ?? 'Sin invoiceName'),
+                  const SizedBox(height: 4),
+                  Text(vendor.rut ?? 'Sin RUT'),
+                  const SizedBox(height: 10),
+                  if (methods.isEmpty)
+                    const _TagChip(label: 'Sin métodos')
+                  else
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children:
+                          methods.map((method) => _TagChip(label: method)).toList(),
+                    ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Editar',
+              onPressed: onEdit,
+              icon: const Icon(Icons.edit_outlined),
+            ),
+            IconButton(
+              tooltip: 'Eliminar',
+              onPressed: onDelete,
+              icon: const Icon(Icons.delete_outline),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ErpCard extends StatelessWidget {
+  const _ErpCard({
+    required this.erp,
+    this.onSetDefault,
+    this.onEdit,
+    this.onDelete,
+  });
+
+  final DocumentIntelligenceErpProfile erp;
+  final VoidCallback? onSetDefault;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -1561,37 +2081,51 @@ class _SupplierOverviewCard extends StatelessWidget {
       ),
       child: Padding(
         padding: const EdgeInsets.all(18),
-        child: Column(
+        child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              supplier.name,
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
+            const Icon(Icons.account_tree_outlined),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    erp.name,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
                   ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              supplier.rut?.isNotEmpty == true ? supplier.rut! : 'Sin RUT',
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  const SizedBox(height: 4),
+                  Text('${erp.columns.length} columnas'),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      if (erp.isDefault) const _TagChip(label: 'Default'),
+                      ...erp.columns
+                          .take(6)
+                          .map((column) => _TagChip(label: column.name)),
+                    ],
                   ),
-            ),
-            const SizedBox(height: 12),
-            if (supplier.configuredMethods.isEmpty)
-              const _TagChip(label: 'Sin métodos configurados')
-            else
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: supplier.configuredMethods
-                    .map(
-                      (method) => _TagChip(
-                        label: method.name.toUpperCase(),
-                      ),
-                    )
-                    .toList(growable: false),
+                ],
               ),
+            ),
+            TextButton(
+              onPressed: onSetDefault,
+              child: const Text('Default'),
+            ),
+            IconButton(
+              tooltip: 'Editar',
+              onPressed: onEdit,
+              icon: const Icon(Icons.edit_outlined),
+            ),
+            IconButton(
+              tooltip: 'Eliminar',
+              onPressed: onDelete,
+              icon: const Icon(Icons.delete_outline),
+            ),
           ],
         ),
       ),
@@ -1603,12 +2137,14 @@ class _ConfigCard extends StatelessWidget {
   const _ConfigCard({
     required this.config,
     required this.supplierName,
+    required this.erpName,
     this.onEdit,
     this.onDelete,
   });
 
   final SupplierDocumentConfig config;
   final String supplierName;
+  final String erpName;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
 
@@ -1654,6 +2190,11 @@ class _ConfigCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
+                    'ERP: $erpName',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
                     '$fieldCount campos · $variableCount variables · $filterCount filtros',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -1684,11 +2225,13 @@ class _ConfigCard extends StatelessWidget {
 class _ConfigEditorDialog extends StatefulWidget {
   const _ConfigEditorDialog({
     required this.suppliers,
+    required this.erps,
     required this.service,
     this.config,
   });
 
   final List<DocumentIntelligenceSupplierOverview> suppliers;
+  final List<DocumentIntelligenceErpProfile> erps;
   final DocumentIntelligenceService service;
   final SupplierDocumentConfig? config;
 
@@ -1709,6 +2252,7 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
   late final TextEditingController _decimalController;
 
   String? _supplierId;
+  String? _erpId;
   SupplierDocumentMethod _method = SupplierDocumentMethod.image;
   bool _isActive = true;
   bool _showTable = true;
@@ -1725,6 +2269,8 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
 
     _supplierId = config?.supplierId ??
         (widget.suppliers.isNotEmpty ? widget.suppliers.first.id : null);
+    _erpId =
+        config?.erpId ?? (widget.erps.isNotEmpty ? widget.erps.first.id : null);
     _method = config?.method ?? SupplierDocumentMethod.image;
     _isActive = config?.isActive ?? true;
     _showTable = template.showTable;
@@ -1780,6 +2326,11 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
       setState(() => _error = 'Elige un proveedor.');
       return;
     }
+    final erpId = _erpId;
+    if (erpId == null || erpId.isEmpty) {
+      setState(() => _error = 'Elige un ERP.');
+      return;
+    }
 
     setState(() {
       _isSaving = true;
@@ -1814,6 +2365,7 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
       await widget.service.saveSupplierConfig(
         id: widget.config?.id,
         supplierId: supplierId,
+        erpId: erpId,
         method: _method,
         template: template,
         isActive: _isActive,
@@ -1937,6 +2489,23 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _erpId,
+                decoration: const InputDecoration(
+                  labelText: 'ERP',
+                  border: OutlineInputBorder(),
+                ),
+                items: widget.erps
+                    .map(
+                      (erp) => DropdownMenuItem(
+                        value: erp.id,
+                        child: Text(erp.name),
+                      ),
+                    )
+                    .toList(growable: false),
+                onChanged: (value) => setState(() => _erpId = value),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -2101,15 +2670,393 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
   }
 }
 
+class _ErpEditorDialog extends StatefulWidget {
+  const _ErpEditorDialog({
+    required this.service,
+    this.erp,
+  });
+
+  final DocumentIntelligenceService service;
+  final DocumentIntelligenceErpProfile? erp;
+
+  @override
+  State<_ErpEditorDialog> createState() => _ErpEditorDialogState();
+}
+
+class _ErpEditorDialogState extends State<_ErpEditorDialog> {
+  late final TextEditingController _nameController;
+  late final TextEditingController _columnsController;
+  bool _isSaving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController(text: widget.erp?.name ?? '');
+    _columnsController = TextEditingController(
+      text: (widget.erp?.columns ?? const <DocumentIntelligenceErpColumn>[])
+          .map((column) => column.name)
+          .join('\n'),
+    );
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _columnsController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      _isSaving = true;
+      _error = null;
+    });
+    try {
+      final columns = _columnsController.text
+          .split('\n')
+          .map((item) => item.trim())
+          .where((item) => item.isNotEmpty)
+          .toList(growable: false);
+      await widget.service.saveErpProfile(
+        id: widget.erp?.id,
+        name: _nameController.text.trim(),
+        columns: [
+          for (var i = 0; i < columns.length; i++)
+            DocumentIntelligenceErpColumn(
+              name: columns[i],
+              order: i,
+            ),
+        ],
+      );
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'No se pudo guardar ERP: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSaving = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.erp == null ? 'Crear ERP' : 'Editar ERP'),
+      content: SizedBox(
+        width: 720,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_error != null) ...[
+              _ErrorBanner(message: _error!),
+              const SizedBox(height: 12),
+            ],
+            TextField(
+              controller: _nameController,
+              decoration: const InputDecoration(
+                labelText: 'Nombre ERP',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _columnsController,
+              minLines: 6,
+              maxLines: 12,
+              decoration: const InputDecoration(
+                labelText: 'Columnas',
+                helperText: 'Una por línea. Compat Test-2.',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: _isSaving ? null : _save,
+          child: Text(_isSaving ? 'Guardando...' : 'Guardar'),
+        ),
+      ],
+    );
+  }
+}
+
+class _VendorEditorDialog extends StatefulWidget {
+  const _VendorEditorDialog({
+    required this.service,
+    this.vendor,
+  });
+
+  final DocumentIntelligenceService service;
+  final DocumentIntelligenceVendorProfile? vendor;
+
+  @override
+  State<_VendorEditorDialog> createState() => _VendorEditorDialogState();
+}
+
+class _VendorEditorDialogState extends State<_VendorEditorDialog> {
+  late final TextEditingController _nameController;
+  late final TextEditingController _invoiceNameController;
+  late final TextEditingController _rutController;
+  late final TextEditingController _imageColumnsController;
+  late final TextEditingController _xmlColumnsController;
+  late final TextEditingController _pdfColumnsController;
+
+  bool _isLoading = true;
+  bool _isSaving = false;
+  String? _error;
+  List<DocumentIntelligenceSupplierOverview> _suppliers =
+      const <DocumentIntelligenceSupplierOverview>[];
+  String? _supplierId;
+
+  @override
+  void initState() {
+    super.initState();
+    final vendor = widget.vendor;
+    _supplierId = vendor?.supplierId;
+    _nameController = TextEditingController(text: vendor?.name ?? '');
+    _invoiceNameController =
+        TextEditingController(text: vendor?.invoiceName ?? '');
+    _rutController = TextEditingController(text: vendor?.rut ?? '');
+    _imageColumnsController = TextEditingController(
+      text: vendor?.methods['image']?.outputColumns.join('\n') ?? '',
+    );
+    _xmlColumnsController = TextEditingController(
+      text: vendor?.methods['xml']?.outputColumns.join('\n') ?? '',
+    );
+    _pdfColumnsController = TextEditingController(
+      text: vendor?.methods['pdf']?.outputColumns.join('\n') ?? '',
+    );
+    _loadSuppliers();
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _invoiceNameController.dispose();
+    _rutController.dispose();
+    _imageColumnsController.dispose();
+    _xmlColumnsController.dispose();
+    _pdfColumnsController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadSuppliers() async {
+    try {
+      final suppliers = await widget.service.listSupplierOverviews(limit: 500);
+      if (!mounted) return;
+      setState(() {
+        _suppliers = suppliers;
+        _supplierId ??= suppliers.isNotEmpty ? suppliers.first.id : null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'No se pudieron cargar proveedores: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  List<String> _splitColumns(TextEditingController controller) {
+    return controller.text
+        .split('\n')
+        .map((item) => item.trim())
+        .where((item) => item.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  Future<void> _save() async {
+    final supplierId = _supplierId;
+    if (supplierId == null || supplierId.isEmpty) {
+      setState(() => _error = 'Elige un proveedor.');
+      return;
+    }
+
+    setState(() {
+      _isSaving = true;
+      _error = null;
+    });
+    try {
+      final methods = <String, DocumentIntelligenceVendorMethod>{};
+      final imageCols = _splitColumns(_imageColumnsController);
+      final xmlCols = _splitColumns(_xmlColumnsController);
+      final pdfCols = _splitColumns(_pdfColumnsController);
+      if (imageCols.isNotEmpty) {
+        methods['image'] = DocumentIntelligenceVendorMethod(
+          outputColumns: imageCols,
+        );
+      }
+      if (xmlCols.isNotEmpty) {
+        methods['xml'] = DocumentIntelligenceVendorMethod(
+          outputColumns: xmlCols,
+        );
+      }
+      if (pdfCols.isNotEmpty) {
+        methods['pdf'] = DocumentIntelligenceVendorMethod(
+          outputColumns: pdfCols,
+        );
+      }
+
+      await widget.service.saveVendorProfile(
+        id: widget.vendor?.id.isEmpty == true ? null : widget.vendor?.id,
+        supplierId: supplierId,
+        name: _nameController.text.trim(),
+        invoiceName: _invoiceNameController.text.trim(),
+        rut: _rutController.text.trim(),
+        methods: methods,
+      );
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'No se pudo guardar vendor: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSaving = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.vendor == null ? 'Configurar vendor' : 'Editar vendor'),
+      content: SizedBox(
+        width: 760,
+        child: _isLoading
+            ? const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: BrandedLoading()),
+              )
+            : SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_error != null) ...[
+                      _ErrorBanner(message: _error!),
+                      const SizedBox(height: 12),
+                    ],
+                    DropdownButtonFormField<String>(
+                      initialValue: _supplierId,
+                      decoration: const InputDecoration(
+                        labelText: 'Proveedor',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: _suppliers
+                          .map(
+                            (supplier) => DropdownMenuItem(
+                              value: supplier.id,
+                              child: Text(supplier.name),
+                            ),
+                          )
+                          .toList(growable: false),
+                      onChanged: (value) => setState(() => _supplierId = value),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _nameController,
+                      decoration: const InputDecoration(
+                        labelText: 'Vendor Name (Internal)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _invoiceNameController,
+                      decoration: const InputDecoration(
+                        labelText: 'Vendor Name (Invoice)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _rutController,
+                      decoration: const InputDecoration(
+                        labelText: 'Vendor RUT',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _imageColumnsController,
+                      minLines: 3,
+                      maxLines: 6,
+                      decoration: const InputDecoration(
+                        labelText: 'Image outputColumns',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _xmlColumnsController,
+                      minLines: 3,
+                      maxLines: 6,
+                      decoration: const InputDecoration(
+                        labelText: 'XML outputColumns',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _pdfColumnsController,
+                      minLines: 3,
+                      maxLines: 6,
+                      decoration: const InputDecoration(
+                        labelText: 'PDF outputColumns',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: _isSaving ? null : _save,
+          child: Text(_isSaving ? 'Guardando...' : 'Guardar'),
+        ),
+      ],
+    );
+  }
+}
+
 class _LineMatchCard extends StatelessWidget {
   const _LineMatchCard({
     required this.match,
+    this.review,
     this.onResolve,
+    this.onAcceptSuggested,
     this.onIgnore,
   });
 
   final DocumentLineMatch match;
+  final DocumentLineMatchReview? review;
   final VoidCallback? onResolve;
+  final VoidCallback? onAcceptSuggested;
   final VoidCallback? onIgnore;
 
   @override
@@ -2143,6 +3090,8 @@ class _LineMatchCard extends StatelessWidget {
               children: [
                 _TagChip(label: 'Estado: ${match.resolutionStatus}'),
                 _TagChip(label: 'Línea: ${match.lineIndex + 1}'),
+                if (review != null)
+                  _TagChip(label: 'Decision: ${review!.decision}'),
                 if (match.matchScore != null)
                   _TagChip(
                     label: 'Score: ${match.matchScore!.toStringAsFixed(2)}',
@@ -2151,14 +3100,71 @@ class _LineMatchCard extends StatelessWidget {
                   _TagChip(label: 'Producto: ${match.matchedProductId}'),
               ],
             ),
+            if (review?.bestCandidate != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Theme.of(context)
+                      .colorScheme
+                      .surfaceContainerHighest
+                      .withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(Icons.auto_awesome_outlined, size: 18),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            review!.bestCandidate!.product.name,
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            [
+                              'score ${review!.bestCandidate!.score.toStringAsFixed(2)}',
+                              review!.bestCandidate!.sourceLabel,
+                              if (review!.bestCandidate!.product.matchLabel
+                                      ?.isNotEmpty ==
+                                  true)
+                                'match "${review!.bestCandidate!.product.matchLabel}"',
+                            ].join(' · '),
+                            style:
+                                Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
+                                    ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (onResolve != null || onIgnore != null) ...[
               const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  if (onResolve != null)
+                  if (onAcceptSuggested != null)
                     FilledButton.icon(
+                      onPressed: onAcceptSuggested,
+                      icon: const Icon(Icons.auto_fix_high_outlined),
+                      label: const Text('Aceptar sugerido'),
+                    ),
+                  if (onResolve != null)
+                    OutlinedButton.icon(
                       onPressed: onResolve,
                       icon: const Icon(Icons.link),
                       label: const Text('Resolver'),
@@ -2182,11 +3188,11 @@ class _LineMatchCard extends StatelessWidget {
 class _ProductResolveDialog extends StatefulWidget {
   const _ProductResolveDialog({
     required this.service,
-    required this.match,
+    required this.review,
   });
 
   final DocumentIntelligenceService service;
-  final DocumentLineMatch match;
+  final DocumentLineMatchReview review;
 
   @override
   State<_ProductResolveDialog> createState() => _ProductResolveDialogState();
@@ -2198,13 +3204,14 @@ class _ProductResolveDialogState extends State<_ProductResolveDialog> {
   bool _isSaving = false;
   String? _error;
   List<DocumentProductCandidate> _products = const <DocumentProductCandidate>[];
+  List<DocumentMatchCandidate> _suggestions = const <DocumentMatchCandidate>[];
 
   @override
   void initState() {
     super.initState();
     _searchController =
-        TextEditingController(text: widget.match.rawDescription);
-    _search();
+        TextEditingController(text: widget.review.match.rawDescription);
+    _search(initialLoad: true);
   }
 
   @override
@@ -2213,18 +3220,23 @@ class _ProductResolveDialogState extends State<_ProductResolveDialog> {
     super.dispose();
   }
 
-  Future<void> _search() async {
+  Future<void> _search({bool initialLoad = false}) async {
     setState(() {
       _isLoading = true;
       _error = null;
     });
     try {
-      final products = await widget.service.searchProducts(
-        _searchController.text,
-      );
+      final results = await Future.wait([
+        widget.service.searchProducts(_searchController.text),
+        initialLoad
+            ? Future<DocumentLineMatchReview>.value(widget.review)
+            : widget.service.getLineMatchReview(widget.review.match),
+      ]);
       if (!mounted) return;
       setState(() {
-        _products = products;
+        _products = results[0] as List<DocumentProductCandidate>;
+        _suggestions =
+            (results[1] as DocumentLineMatchReview).candidates;
       });
     } catch (error) {
       if (!mounted) return;
@@ -2247,7 +3259,7 @@ class _ProductResolveDialogState extends State<_ProductResolveDialog> {
     });
     try {
       await widget.service.resolveLineMatch(
-        matchId: widget.match.id,
+        matchId: widget.review.match.id,
         product: product,
       );
       if (mounted) Navigator.of(context).pop(true);
@@ -2271,7 +3283,7 @@ class _ProductResolveDialogState extends State<_ProductResolveDialog> {
       _error = null;
     });
     try {
-      await widget.service.createProductFromLineMatch(widget.match.id);
+      await widget.service.createProductFromLineMatch(widget.review.match.id);
       if (mounted) Navigator.of(context).pop(true);
     } catch (error) {
       if (!mounted) return;
@@ -2297,7 +3309,35 @@ class _ProductResolveDialogState extends State<_ProductResolveDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(widget.match.rawDescription),
+            Text(widget.review.match.rawDescription),
+            if (_suggestions.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                'Sugerencias',
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+              const SizedBox(height: 8),
+              ..._suggestions.take(3).map((candidate) => ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(candidate.product.name),
+                    subtitle: Text(
+                      [
+                        'score ${candidate.score.toStringAsFixed(2)}',
+                        candidate.sourceLabel,
+                        if (candidate.product.matchLabel?.isNotEmpty == true)
+                          candidate.product.matchLabel!,
+                      ].join(' · '),
+                    ),
+                    trailing: FilledButton(
+                      onPressed:
+                          _isSaving ? null : () => _resolve(candidate.product),
+                      child: const Text('Usar'),
+                    ),
+                  )),
+              const Divider(height: 24),
+            ],
             const SizedBox(height: 12),
             Row(
               children: [

@@ -25,6 +25,7 @@ class DocumentIngestion {
     required this.sourceType,
     required this.status,
     this.supplierId,
+    this.erpId,
     this.supplierName,
     this.supplierRut,
     this.documentNumber,
@@ -49,6 +50,7 @@ class DocumentIngestion {
   final DocumentIngestionSourceType sourceType;
   final DocumentIngestionStatus status;
   final String? supplierId;
+  final String? erpId;
   final String? supplierName;
   final String? supplierRut;
   final String? documentNumber;
@@ -80,6 +82,7 @@ class DocumentIngestion {
         orElse: () => DocumentIngestionStatus.draft,
       ),
       supplierId: json['supplier_id'] as String?,
+      erpId: json['erp_id']?.toString(),
       supplierName: json['supplier_name'] as String?,
       supplierRut: json['supplier_rut'] as String?,
       documentNumber: json['document_number'] as String?,
@@ -190,6 +193,7 @@ class SupplierDocumentConfig {
   const SupplierDocumentConfig({
     required this.id,
     required this.supplierId,
+    this.erpId,
     required this.method,
     required this.isActive,
     required this.configJson,
@@ -199,6 +203,7 @@ class SupplierDocumentConfig {
 
   final String id;
   final String supplierId;
+  final String? erpId;
   final SupplierDocumentMethod method;
   final bool isActive;
   final Map<String, dynamic> configJson;
@@ -209,6 +214,7 @@ class SupplierDocumentConfig {
     return SupplierDocumentConfig(
       id: json['id'] as String,
       supplierId: json['supplier_id'] as String,
+      erpId: json['erp_id']?.toString(),
       method: SupplierDocumentMethod.values.firstWhere(
         (value) => value.name == json['method'],
         orElse: () => SupplierDocumentMethod.image,
@@ -225,6 +231,156 @@ class SupplierDocumentConfig {
           : null,
     );
   }
+}
+
+class DocumentIntelligenceVendorMethod {
+  const DocumentIntelligenceVendorMethod({
+    this.outputColumns = const <String>[],
+  });
+
+  final List<String> outputColumns;
+
+  factory DocumentIntelligenceVendorMethod.fromJson(Map<String, dynamic> json) {
+    final rawColumns = json['outputColumns'] ?? json['output_columns'];
+    return DocumentIntelligenceVendorMethod(
+      outputColumns: rawColumns is List
+          ? rawColumns.map((item) => item.toString()).toList(growable: false)
+          : const <String>[],
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'outputColumns': outputColumns,
+      };
+}
+
+class DocumentIntelligenceVendorProfile {
+  const DocumentIntelligenceVendorProfile({
+    required this.id,
+    required this.supplierId,
+    required this.name,
+    this.invoiceName,
+    this.rut,
+    this.methods = const <String, DocumentIntelligenceVendorMethod>{},
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  final String id;
+  final String supplierId;
+  final String name;
+  final String? invoiceName;
+  final String? rut;
+  final Map<String, DocumentIntelligenceVendorMethod> methods;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+
+  factory DocumentIntelligenceVendorProfile.fromJson(Map<String, dynamic> json) {
+    final rawMethods = json['methods'];
+    return DocumentIntelligenceVendorProfile(
+      id: json['id']?.toString() ?? '',
+      supplierId: json['supplier_id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      invoiceName: json['invoice_name']?.toString(),
+      rut: json['rut']?.toString(),
+      methods: rawMethods is Map
+          ? Map<String, DocumentIntelligenceVendorMethod>.fromEntries(
+              rawMethods.entries.map(
+                (entry) => MapEntry(
+                  entry.key.toString(),
+                  entry.value is Map
+                      ? DocumentIntelligenceVendorMethod.fromJson(
+                          Map<String, dynamic>.from(entry.value as Map),
+                        )
+                      : const DocumentIntelligenceVendorMethod(),
+                ),
+              ),
+            )
+          : const <String, DocumentIntelligenceVendorMethod>{},
+      createdAt: json['created_at'] != null
+          ? DateTime.tryParse(json['created_at'].toString())
+          : null,
+      updatedAt: json['updated_at'] != null
+          ? DateTime.tryParse(json['updated_at'].toString())
+          : null,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'supplierId': supplierId,
+        'name': name,
+        'invoiceName': invoiceName,
+        'rut': rut,
+        'methods': methods.map((key, value) => MapEntry(key, value.toJson())),
+      };
+}
+
+class DocumentIntelligenceErpColumn {
+  const DocumentIntelligenceErpColumn({
+    required this.name,
+    required this.order,
+  });
+
+  final String name;
+  final int order;
+
+  factory DocumentIntelligenceErpColumn.fromJson(Map<String, dynamic> json) {
+    return DocumentIntelligenceErpColumn(
+      name: json['name']?.toString() ?? '',
+      order: (json['order'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'order': order,
+      };
+}
+
+class DocumentIntelligenceErpProfile {
+  const DocumentIntelligenceErpProfile({
+    required this.id,
+    required this.name,
+    this.columns = const <DocumentIntelligenceErpColumn>[],
+    this.isDefault = false,
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  final String id;
+  final String name;
+  final List<DocumentIntelligenceErpColumn> columns;
+  final bool isDefault;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+
+  factory DocumentIntelligenceErpProfile.fromJson(Map<String, dynamic> json) {
+    final rawColumns = json['columns'];
+    return DocumentIntelligenceErpProfile(
+      id: json['id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      columns: rawColumns is List
+          ? rawColumns
+              .whereType<Map>()
+              .map((item) => DocumentIntelligenceErpColumn.fromJson(
+                    Map<String, dynamic>.from(item),
+                  ))
+              .toList(growable: false)
+          : const <DocumentIntelligenceErpColumn>[],
+      isDefault: json['is_default'] as bool? ?? false,
+      createdAt: json['created_at'] != null
+          ? DateTime.tryParse(json['created_at'].toString())
+          : null,
+      updatedAt: json['updated_at'] != null
+          ? DateTime.tryParse(json['updated_at'].toString())
+          : null,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'columns': columns.map((column) => column.toJson()).toList(),
+      };
 }
 
 class DocumentTemplateField {
@@ -756,20 +912,224 @@ class DocumentTemplateConfig {
   Map<String, dynamic> toJson() => {
         'name': name,
         'fields': fields.map((field) => field.toJson()).toList(),
-        'show_table': showTable,
-        'col_order': columnOrder,
-        'post_prompt': postPrompt,
-        'column_config': columnConfig.toJson(),
-        'row_filters': rowFilters.map((filter) => filter.toJson()).toList(),
-        'matching_column': matchingSource.toJsonOrNull(),
-        'uom_matching_column': uomSource.toJsonOrNull(),
-        'thousands_sep': thousandsSeparator,
-        'decimal_sep': decimalSeparator,
+        'showTable': showTable,
+        'columnOrder': columnOrder,
+        'postPrompt': postPrompt,
+        'columnConfig': columnConfig.toJson(),
+        'rowFilters': rowFilters.map((filter) => filter.toJson()).toList(),
+        'matchingColumn': matchingSource.toJsonOrNull(),
+        'uomMatchingColumn': uomSource.toJsonOrNull(),
+        'thousandsSeparator': thousandsSeparator,
+        'decimalSeparator': decimalSeparator,
         'variables': variables.map((variable) => variable.toJson()).toList(),
-        'column_mappings':
+        'columnMappings':
             columnMappings.map((mapping) => mapping.toJson()).toList(),
-        'total_value_columns': totalValueColumns,
-        'matching_config': matchingConfig,
+        'totalValueColumns': totalValueColumns,
+        'matchingConfig': matchingConfig,
+      };
+}
+
+class DocumentMatchingConfig {
+  const DocumentMatchingConfig({
+    this.ignoreCase = true,
+    this.removeAccents = true,
+    this.removePunctuation = true,
+    this.collapseSpaces = true,
+    this.normalizeUnits = true,
+    this.normalizePackTokens = true,
+    this.charSimilarityWeight = 0.6,
+    this.tokenSimilarityWeight = 0.3,
+    this.prefixSimilarityWeight = 0.1,
+    this.exactBoost = 0.05,
+    this.autoMatchThreshold = 0.95,
+    this.reviewThreshold = 0.85,
+    this.minGapToSecondBest = 0.04,
+    this.blockAutoIfNumericConflict = true,
+    this.blockAutoIfUnitConflict = true,
+    this.numericConflictPenalty = 0.2,
+    this.unitConflictPenalty = 0.2,
+    this.autoSaveAliasOnManualConfirm = true,
+    this.requireAdminForAliasSave = false,
+    this.includeProductName = true,
+    this.includeVendorAliases = true,
+  });
+
+  final bool ignoreCase;
+  final bool removeAccents;
+  final bool removePunctuation;
+  final bool collapseSpaces;
+  final bool normalizeUnits;
+  final bool normalizePackTokens;
+  final double charSimilarityWeight;
+  final double tokenSimilarityWeight;
+  final double prefixSimilarityWeight;
+  final double exactBoost;
+  final double autoMatchThreshold;
+  final double reviewThreshold;
+  final double minGapToSecondBest;
+  final bool blockAutoIfNumericConflict;
+  final bool blockAutoIfUnitConflict;
+  final double numericConflictPenalty;
+  final double unitConflictPenalty;
+  final bool autoSaveAliasOnManualConfirm;
+  final bool requireAdminForAliasSave;
+  final bool includeProductName;
+  final bool includeVendorAliases;
+
+  factory DocumentMatchingConfig.fromJson(Map<String, dynamic>? json) {
+    final raw = json ?? const <String, dynamic>{};
+    final normalization = raw['normalization'] is Map
+        ? Map<String, dynamic>.from(raw['normalization'] as Map)
+        : const <String, dynamic>{};
+    final scoring = raw['scoring'] is Map
+        ? Map<String, dynamic>.from(raw['scoring'] as Map)
+        : const <String, dynamic>{};
+    final thresholds = raw['thresholds'] is Map
+        ? Map<String, dynamic>.from(raw['thresholds'] as Map)
+        : const <String, dynamic>{};
+    final guardrails = raw['guardrails'] is Map
+        ? Map<String, dynamic>.from(raw['guardrails'] as Map)
+        : const <String, dynamic>{};
+    final learning = raw['learning'] is Map
+        ? Map<String, dynamic>.from(raw['learning'] as Map)
+        : const <String, dynamic>{};
+    final candidateSources = raw['candidateSources'] is Map
+        ? Map<String, dynamic>.from(raw['candidateSources'] as Map)
+        : raw['candidate_sources'] is Map
+            ? Map<String, dynamic>.from(raw['candidate_sources'] as Map)
+            : const <String, dynamic>{};
+
+    return DocumentMatchingConfig(
+      ignoreCase: normalization['ignoreCase'] as bool? ?? true,
+      removeAccents: normalization['removeAccents'] as bool? ?? true,
+      removePunctuation: normalization['removePunctuation'] as bool? ?? true,
+      collapseSpaces: normalization['collapseSpaces'] as bool? ?? true,
+      normalizeUnits: normalization['normalizeUnits'] as bool? ?? true,
+      normalizePackTokens: normalization['normalizePackTokens'] as bool? ?? true,
+      charSimilarityWeight:
+          (scoring['charSimilarityWeight'] as num?)?.toDouble() ?? 0.6,
+      tokenSimilarityWeight:
+          (scoring['tokenSimilarityWeight'] as num?)?.toDouble() ?? 0.3,
+      prefixSimilarityWeight:
+          (scoring['prefixSimilarityWeight'] as num?)?.toDouble() ?? 0.1,
+      exactBoost: (scoring['exactBoost'] as num?)?.toDouble() ?? 0.05,
+      autoMatchThreshold:
+          (thresholds['autoMatchThreshold'] as num?)?.toDouble() ?? 0.95,
+      reviewThreshold:
+          (thresholds['reviewThreshold'] as num?)?.toDouble() ?? 0.85,
+      minGapToSecondBest:
+          (thresholds['minGapToSecondBest'] as num?)?.toDouble() ?? 0.04,
+      blockAutoIfNumericConflict:
+          guardrails['blockAutoIfNumericConflict'] as bool? ?? true,
+      blockAutoIfUnitConflict:
+          guardrails['blockAutoIfUnitConflict'] as bool? ?? true,
+      numericConflictPenalty:
+          (guardrails['numericConflictPenalty'] as num?)?.toDouble() ?? 0.2,
+      unitConflictPenalty:
+          (guardrails['unitConflictPenalty'] as num?)?.toDouble() ?? 0.2,
+      autoSaveAliasOnManualConfirm:
+          learning['autoSaveAliasOnManualConfirm'] as bool? ?? true,
+      requireAdminForAliasSave:
+          learning['requireAdminForAliasSave'] as bool? ?? false,
+      includeProductName:
+          candidateSources['includeProductName'] as bool? ?? true,
+      includeVendorAliases:
+          candidateSources['includeVendorAliases'] as bool? ?? true,
+    );
+  }
+
+  DocumentMatchingConfig copyWith({
+    bool? ignoreCase,
+    bool? removeAccents,
+    bool? removePunctuation,
+    bool? collapseSpaces,
+    bool? normalizeUnits,
+    bool? normalizePackTokens,
+    double? charSimilarityWeight,
+    double? tokenSimilarityWeight,
+    double? prefixSimilarityWeight,
+    double? exactBoost,
+    double? autoMatchThreshold,
+    double? reviewThreshold,
+    double? minGapToSecondBest,
+    bool? blockAutoIfNumericConflict,
+    bool? blockAutoIfUnitConflict,
+    double? numericConflictPenalty,
+    double? unitConflictPenalty,
+    bool? autoSaveAliasOnManualConfirm,
+    bool? requireAdminForAliasSave,
+    bool? includeProductName,
+    bool? includeVendorAliases,
+  }) {
+    return DocumentMatchingConfig(
+      ignoreCase: ignoreCase ?? this.ignoreCase,
+      removeAccents: removeAccents ?? this.removeAccents,
+      removePunctuation: removePunctuation ?? this.removePunctuation,
+      collapseSpaces: collapseSpaces ?? this.collapseSpaces,
+      normalizeUnits: normalizeUnits ?? this.normalizeUnits,
+      normalizePackTokens: normalizePackTokens ?? this.normalizePackTokens,
+      charSimilarityWeight:
+          charSimilarityWeight ?? this.charSimilarityWeight,
+      tokenSimilarityWeight:
+          tokenSimilarityWeight ?? this.tokenSimilarityWeight,
+      prefixSimilarityWeight:
+          prefixSimilarityWeight ?? this.prefixSimilarityWeight,
+      exactBoost: exactBoost ?? this.exactBoost,
+      autoMatchThreshold: autoMatchThreshold ?? this.autoMatchThreshold,
+      reviewThreshold: reviewThreshold ?? this.reviewThreshold,
+      minGapToSecondBest:
+          minGapToSecondBest ?? this.minGapToSecondBest,
+      blockAutoIfNumericConflict:
+          blockAutoIfNumericConflict ?? this.blockAutoIfNumericConflict,
+      blockAutoIfUnitConflict:
+          blockAutoIfUnitConflict ?? this.blockAutoIfUnitConflict,
+      numericConflictPenalty:
+          numericConflictPenalty ?? this.numericConflictPenalty,
+      unitConflictPenalty: unitConflictPenalty ?? this.unitConflictPenalty,
+      autoSaveAliasOnManualConfirm:
+          autoSaveAliasOnManualConfirm ?? this.autoSaveAliasOnManualConfirm,
+      requireAdminForAliasSave:
+          requireAdminForAliasSave ?? this.requireAdminForAliasSave,
+      includeProductName: includeProductName ?? this.includeProductName,
+      includeVendorAliases:
+          includeVendorAliases ?? this.includeVendorAliases,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'normalization': {
+          'ignoreCase': ignoreCase,
+          'removeAccents': removeAccents,
+          'removePunctuation': removePunctuation,
+          'collapseSpaces': collapseSpaces,
+          'normalizeUnits': normalizeUnits,
+          'normalizePackTokens': normalizePackTokens,
+        },
+        'scoring': {
+          'charSimilarityWeight': charSimilarityWeight,
+          'tokenSimilarityWeight': tokenSimilarityWeight,
+          'prefixSimilarityWeight': prefixSimilarityWeight,
+          'exactBoost': exactBoost,
+        },
+        'thresholds': {
+          'autoMatchThreshold': autoMatchThreshold,
+          'reviewThreshold': reviewThreshold,
+          'minGapToSecondBest': minGapToSecondBest,
+        },
+        'guardrails': {
+          'blockAutoIfNumericConflict': blockAutoIfNumericConflict,
+          'blockAutoIfUnitConflict': blockAutoIfUnitConflict,
+          'numericConflictPenalty': numericConflictPenalty,
+          'unitConflictPenalty': unitConflictPenalty,
+        },
+        'learning': {
+          'autoSaveAliasOnManualConfirm': autoSaveAliasOnManualConfirm,
+          'requireAdminForAliasSave': requireAdminForAliasSave,
+        },
+        'candidateSources': {
+          'includeProductName': includeProductName,
+          'includeVendorAliases': includeVendorAliases,
+        },
       };
 }
 
@@ -816,6 +1176,7 @@ class DocumentLineMatch {
     required this.resolutionStatus,
     this.rawLine = const <String, dynamic>{},
     this.normalizedLine = const <String, dynamic>{},
+    this.candidateProductIds = const <String>[],
     this.matchedProductId,
     this.matchScore,
     this.resolutionNotes,
@@ -830,6 +1191,7 @@ class DocumentLineMatch {
   final String resolutionStatus;
   final Map<String, dynamic> rawLine;
   final Map<String, dynamic> normalizedLine;
+  final List<String> candidateProductIds;
   final String? matchedProductId;
   final double? matchScore;
   final String? resolutionNotes;
@@ -849,6 +1211,12 @@ class DocumentLineMatch {
       normalizedLine: json['normalized_line'] is Map
           ? Map<String, dynamic>.from(json['normalized_line'] as Map)
           : const <String, dynamic>{},
+      candidateProductIds: json['candidate_product_ids'] is List
+          ? (json['candidate_product_ids'] as List)
+              .map((item) => item.toString())
+              .where((item) => item.trim().isNotEmpty)
+              .toList(growable: false)
+          : const <String>[],
       matchedProductId: json['matched_product_id'] as String?,
       matchScore: (json['match_score'] as num?)?.toDouble(),
       resolutionNotes: json['resolution_notes'] as String?,
@@ -870,6 +1238,8 @@ class DocumentProductCandidate {
     this.cost = 0,
     this.supplierName,
     this.purchaseTreatment = 'inventory',
+    this.matchLabel,
+    this.matchSource,
   });
 
   final String id;
@@ -878,6 +1248,8 @@ class DocumentProductCandidate {
   final double cost;
   final String? supplierName;
   final String purchaseTreatment;
+  final String? matchLabel;
+  final String? matchSource;
 
   factory DocumentProductCandidate.fromJson(Map<String, dynamic> json) {
     return DocumentProductCandidate(
@@ -887,8 +1259,47 @@ class DocumentProductCandidate {
       cost: (json['cost'] as num?)?.toDouble() ?? 0,
       supplierName: json['supplier_name']?.toString(),
       purchaseTreatment: json['purchase_treatment']?.toString() ?? 'inventory',
+      matchLabel: json['match_label']?.toString(),
+      matchSource: json['match_source']?.toString(),
     );
   }
+}
+
+class DocumentMatchCandidate {
+  const DocumentMatchCandidate({
+    required this.product,
+    required this.score,
+    required this.sourceLabel,
+    this.exact = false,
+    this.numericConflict = false,
+    this.unitConflict = false,
+    this.autoBlocked = false,
+  });
+
+  final DocumentProductCandidate product;
+  final double score;
+  final String sourceLabel;
+  final bool exact;
+  final bool numericConflict;
+  final bool unitConflict;
+  final bool autoBlocked;
+}
+
+class DocumentLineMatchReview {
+  const DocumentLineMatchReview({
+    required this.match,
+    required this.candidates,
+    required this.decision,
+    required this.gap,
+  });
+
+  final DocumentLineMatch match;
+  final List<DocumentMatchCandidate> candidates;
+  final String decision;
+  final double gap;
+
+  DocumentMatchCandidate? get bestCandidate =>
+      candidates.isEmpty ? null : candidates.first;
 }
 
 class DocumentPurchaseDraftResult {
