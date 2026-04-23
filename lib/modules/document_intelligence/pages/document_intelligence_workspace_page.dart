@@ -2241,15 +2241,9 @@ class _ConfigEditorDialog extends StatefulWidget {
 
 class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
   late final TextEditingController _nameController;
-  late final TextEditingController _fieldsController;
   late final TextEditingController _postPromptController;
   late final TextEditingController _columnConfigController;
-  late final TextEditingController _rowFiltersController;
-  late final TextEditingController _variablesController;
-  late final TextEditingController _matchingColumnController;
-  late final TextEditingController _uomColumnController;
-  late final TextEditingController _thousandsController;
-  late final TextEditingController _decimalController;
+  late final TextEditingController _newFilterValueController;
 
   String? _supplierId;
   String? _erpId;
@@ -2258,6 +2252,20 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
   bool _showTable = true;
   bool _isSaving = false;
   String? _error;
+  String _matchingSelection = '';
+  String _uomSelection = '';
+  String _thousandsSeparator = '.';
+  String _decimalSeparator = ',';
+  String _newFilterColumn = '';
+  String _newFilterCondition = 'equals';
+  List<DocumentTemplateField> _fields = const <DocumentTemplateField>[];
+  List<DocumentRowFilter> _rowFilters = const <DocumentRowFilter>[];
+  List<DocumentExtractionVariable> _variables =
+      const <DocumentExtractionVariable>[];
+  List<DocumentColumnMapping> _columnMappings =
+      const <DocumentColumnMapping>[];
+  List<String> _totalValueColumns = const <String>[];
+  DocumentIntelligenceVendorProfile? _vendorProfile;
 
   @override
   void initState() {
@@ -2274,50 +2282,135 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
     _method = config?.method ?? SupplierDocumentMethod.image;
     _isActive = config?.isActive ?? true;
     _showTable = template.showTable;
-
-    const encoder = JsonEncoder.withIndent('  ');
     _nameController = TextEditingController(text: template.name);
-    _fieldsController = TextEditingController(
-      text: template.fields
-          .map((field) => '${field.key}|${field.label}')
-          .join('\n'),
-    );
     _postPromptController = TextEditingController(text: template.postPrompt);
     _columnConfigController = TextEditingController(
-      text: encoder.convert(template.columnConfig.toJson()),
+      text: const JsonEncoder.withIndent(
+        '  ',
+      ).convert(template.columnConfig.toJson()),
     );
-    _rowFiltersController = TextEditingController(
-      text: encoder.convert(
-        template.rowFilters.map((filter) => filter.toJson()).toList(),
-      ),
-    );
-    _variablesController = TextEditingController(
-      text: encoder.convert(
-        template.variables.map((variable) => variable.toJson()).toList(),
-      ),
-    );
-    _matchingColumnController =
-        TextEditingController(text: template.matchingColumn ?? '');
-    _uomColumnController =
-        TextEditingController(text: template.uomColumn ?? '');
-    _thousandsController =
-        TextEditingController(text: template.thousandsSeparator);
-    _decimalController = TextEditingController(text: template.decimalSeparator);
+    _newFilterValueController = TextEditingController();
+    _fields = List<DocumentTemplateField>.from(template.fields);
+    _rowFilters = List<DocumentRowFilter>.from(template.rowFilters);
+    _variables = List<DocumentExtractionVariable>.from(template.variables);
+    _columnMappings = List<DocumentColumnMapping>.from(template.columnMappings);
+    _totalValueColumns = List<String>.from(template.totalValueColumns);
+    _matchingSelection = _sourceRefToSelection(template.matchingSource);
+    _uomSelection = _sourceRefToSelection(template.uomSource);
+    _thousandsSeparator = template.thousandsSeparator;
+    _decimalSeparator = template.decimalSeparator;
+    _loadVendorProfile();
+    _syncMappingsToErp();
   }
 
   @override
   void dispose() {
     _nameController.dispose();
-    _fieldsController.dispose();
     _postPromptController.dispose();
     _columnConfigController.dispose();
-    _rowFiltersController.dispose();
-    _variablesController.dispose();
-    _matchingColumnController.dispose();
-    _uomColumnController.dispose();
-    _thousandsController.dispose();
-    _decimalController.dispose();
+    _newFilterValueController.dispose();
     super.dispose();
+  }
+
+  List<String> get _invoiceColumns {
+    final methodColumns = _vendorProfile?.methods[_method.name]?.outputColumns;
+    return methodColumns ?? const <String>[];
+  }
+
+  List<DocumentExtractionVariable> get _availableExtractedVariables => _variables
+      .where((variable) => variable.category != 'custom_numeric')
+      .toList(growable: false);
+
+  List<String> get _mappingColumns {
+    try {
+      final decoded = jsonDecode(_columnConfigController.text.trim());
+      if (decoded is! Map) return const <String>[];
+      final config = DocumentColumnConfig.fromJson(
+        Map<String, dynamic>.from(decoded),
+      );
+      return config.columns
+          .where((column) => column.selected)
+          .map((column) => column.newName.isEmpty
+              ? column.originalName
+              : column.newName)
+          .toList(growable: false);
+    } catch (_) {
+      return const <String>[];
+    }
+  }
+
+  DocumentIntelligenceErpProfile? get _selectedErp {
+    for (final erp in widget.erps) {
+      if (erp.id == _erpId) return erp;
+    }
+    return null;
+  }
+
+  Future<void> _loadVendorProfile() async {
+    final supplierId = _supplierId;
+    if (supplierId == null || supplierId.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _vendorProfile = null;
+        });
+      }
+      return;
+    }
+
+    try {
+      final vendor = await widget.service.getVendorProfile(supplierId);
+      if (!mounted) return;
+      setState(() {
+        _vendorProfile = vendor;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _vendorProfile = null;
+      });
+    }
+  }
+
+  void _syncMappingsToErp() {
+    final erp = _selectedErp;
+    if (erp == null) return;
+    final byColumn = {
+      for (final mapping in _columnMappings) mapping.erpColumn: mapping,
+    };
+    _columnMappings = erp.columns
+        .map(
+          (column) => byColumn[column.name] ??
+              DocumentColumnMapping(
+                erpColumn: column.name,
+                type: 'blank',
+              ),
+        )
+        .toList(growable: false);
+    _totalValueColumns = _totalValueColumns
+        .where((column) => erp.columns.any((item) => item.name == column))
+        .toList(growable: false);
+  }
+
+  String _sourceRefToSelection(DocumentTemplateSourceRef ref) {
+    if (ref.variable != null && ref.variable!.trim().isNotEmpty) {
+      return 'var:${ref.variable!}';
+    }
+    if (ref.invoiceColumn != null && ref.invoiceColumn!.trim().isNotEmpty) {
+      return 'col:${ref.invoiceColumn!}';
+    }
+    return '';
+  }
+
+  DocumentTemplateSourceRef _selectionToSourceRef(String value) {
+    if (value.startsWith('var:')) {
+      return DocumentTemplateSourceRef(variable: value.substring(4));
+    }
+    if (value.startsWith('col:')) {
+      return DocumentTemplateSourceRef(invoiceColumn: value.substring(4));
+    }
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return const DocumentTemplateSourceRef();
+    return DocumentTemplateSourceRef(invoiceColumn: trimmed);
   }
 
   Future<void> _save() async {
@@ -2340,26 +2433,20 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
     try {
       final template = DocumentTemplateConfig(
         name: _nameController.text.trim(),
-        fields: _parseFields(_fieldsController.text),
+        fields: _fields,
         showTable: _showTable,
         postPrompt: _postPromptController.text.trim(),
         columnConfig: DocumentColumnConfig.fromJson(
           _parseJsonMap(_columnConfigController.text),
         ),
-        rowFilters: _parseJsonList(_rowFiltersController.text)
-            .map(DocumentRowFilter.fromJson)
-            .toList(growable: false),
-        matchingSource: DocumentTemplateSourceRef(
-          invoiceColumn: _emptyToNull(_matchingColumnController.text),
-        ),
-        uomSource: DocumentTemplateSourceRef(
-          invoiceColumn: _emptyToNull(_uomColumnController.text),
-        ),
-        thousandsSeparator: _thousandsController.text,
-        decimalSeparator: _decimalController.text,
-        variables: _parseJsonList(_variablesController.text)
-            .map(DocumentExtractionVariable.fromJson)
-            .toList(growable: false),
+        rowFilters: _rowFilters,
+        matchingSource: _selectionToSourceRef(_matchingSelection),
+        uomSource: _selectionToSourceRef(_uomSelection),
+        thousandsSeparator: _thousandsSeparator,
+        decimalSeparator: _decimalSeparator,
+        variables: _variables,
+        columnMappings: _columnMappings,
+        totalValueColumns: _totalValueColumns,
       );
 
       await widget.service.saveSupplierConfig(
@@ -2386,21 +2473,6 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
     }
   }
 
-  List<DocumentTemplateField> _parseFields(String input) {
-    return input
-        .split('\n')
-        .map((line) => line.trim())
-        .where((line) => line.isNotEmpty)
-        .map((line) {
-      final parts = line.split('|');
-      final key = parts.first.trim();
-      return DocumentTemplateField(
-        key: key,
-        label: parts.length > 1 ? parts.sublist(1).join('|').trim() : key,
-      );
-    }).toList(growable: false);
-  }
-
   Map<String, dynamic> _parseJsonMap(String input) {
     final trimmed = input.trim();
     if (trimmed.isEmpty) return const <String, dynamic>{};
@@ -2411,22 +2483,27 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
     return Map<String, dynamic>.from(decoded);
   }
 
-  List<Map<String, dynamic>> _parseJsonList(String input) {
-    final trimmed = input.trim();
-    if (trimmed.isEmpty) return const <Map<String, dynamic>>[];
-    final decoded = jsonDecode(trimmed);
-    if (decoded is! List) {
-      throw const FormatException('Se esperaba una lista JSON.');
-    }
-    return decoded
-        .whereType<Map>()
-        .map((item) => Map<String, dynamic>.from(item))
-        .toList(growable: false);
-  }
-
-  String? _emptyToNull(String input) {
-    final trimmed = input.trim();
-    return trimmed.isEmpty ? null : trimmed;
+  Future<void> _openVariableDialog({
+    DocumentExtractionVariable? variable,
+    int? index,
+  }) async {
+    final saved = await showDialog<DocumentExtractionVariable>(
+      context: context,
+      builder: (context) => _VariableEditorDialog(
+        variable: variable,
+        invoiceColumns: _invoiceColumns,
+      ),
+    );
+    if (saved == null) return;
+    setState(() {
+      final next = List<DocumentExtractionVariable>.from(_variables);
+      if (index != null && index >= 0 && index < next.length) {
+        next[index] = saved;
+      } else {
+        next.add(saved);
+      }
+      _variables = next;
+    });
   }
 
   @override
@@ -2437,7 +2514,7 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
       title:
           Text(widget.config == null ? 'Crear plantilla' : 'Editar plantilla'),
       content: SizedBox(
-        width: 920,
+        width: 1040,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -2464,7 +2541,14 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
                             ),
                           )
                           .toList(growable: false),
-                      onChanged: (value) => setState(() => _supplierId = value),
+                      onChanged: (value) {
+                        setState(() {
+                          _supplierId = value;
+                          _matchingSelection = '';
+                          _uomSelection = '';
+                        });
+                        _loadVendorProfile();
+                      },
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -2483,9 +2567,14 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
                             ),
                           )
                           .toList(growable: false),
-                      onChanged: (value) => setState(() {
-                        if (value != null) _method = value;
-                      }),
+                      onChanged: (value) {
+                        setState(() {
+                          if (value != null) _method = value;
+                          _matchingSelection = '';
+                          _uomSelection = '';
+                        });
+                        _loadVendorProfile();
+                      },
                     ),
                   ),
                 ],
@@ -2505,7 +2594,10 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
                       ),
                     )
                     .toList(growable: false),
-                onChanged: (value) => setState(() => _erpId = value),
+                onChanged: (value) => setState(() {
+                  _erpId = value;
+                  _syncMappingsToErp();
+                }),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -2528,129 +2620,727 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
                 title: const Text('Extraer tabla principal'),
                 contentPadding: EdgeInsets.zero,
               ),
+              if (_invoiceColumns.isEmpty) ...[
+                const SizedBox(height: 12),
+                _ErrorBanner(
+                  message:
+                      'Este vendor no tiene outputColumns para ${_method.name.toUpperCase()}. Configúralo primero en Vendor.',
+                ),
+              ],
               const SizedBox(height: 12),
-              TextField(
-                controller: _fieldsController,
-                minLines: 3,
-                maxLines: 6,
-                decoration: const InputDecoration(
-                  labelText: 'Campos header',
-                  helperText:
-                      'Uno por linea: key|Etiqueta. Ej: supplier_rut|RUT proveedor',
-                  border: OutlineInputBorder(),
+              _ConfigSectionCard(
+                title: 'Campos Header',
+                subtitle: 'Igual que Test-2: key + etiqueta para el header.',
+                child: Column(
+                  children: [
+                    ..._fields.asMap().entries.map((entry) {
+                      final index = entry.key;
+                      final field = entry.value;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: TextFormField(
+                                key: ValueKey('field-key-$index-${field.key}'),
+                                initialValue: field.key,
+                                decoration: const InputDecoration(
+                                  labelText: 'Key',
+                                  border: OutlineInputBorder(),
+                                ),
+                                onChanged: (value) => setState(() {
+                                  _fields[index] = DocumentTemplateField(
+                                    key: value,
+                                    label: _fields[index].label,
+                                  );
+                                }),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: TextFormField(
+                                key:
+                                    ValueKey('field-label-$index-${field.label}'),
+                                initialValue: field.label,
+                                decoration: const InputDecoration(
+                                  labelText: 'Etiqueta',
+                                  border: OutlineInputBorder(),
+                                ),
+                                onChanged: (value) => setState(() {
+                                  _fields[index] = DocumentTemplateField(
+                                    key: _fields[index].key,
+                                    label: value,
+                                  );
+                                }),
+                              ),
+                            ),
+                            IconButton(
+                              onPressed: () => setState(() {
+                                _fields = _fields
+                                    .where((item) => item != field)
+                                    .toList(growable: false);
+                              }),
+                              icon: const Icon(Icons.delete_outline),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed: () => setState(() {
+                          _fields = [
+                            ..._fields,
+                            const DocumentTemplateField(
+                              key: '',
+                              label: '',
+                            ),
+                          ];
+                        }),
+                        icon: const Icon(Icons.add),
+                        label: const Text('Agregar campo'),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _matchingColumnController,
-                      decoration: const InputDecoration(
-                        labelText: 'Columna matching producto',
-                        border: OutlineInputBorder(),
-                      ),
+              _ConfigSectionCard(
+                title: 'Matching',
+                subtitle:
+                    'Escoge la columna o variable que se compara contra productos.',
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            initialValue: _matchingSelection.isEmpty
+                                ? null
+                                : _matchingSelection,
+                            decoration: const InputDecoration(
+                              labelText: 'Matching Column',
+                              border: OutlineInputBorder(),
+                            ),
+                            items: [
+                              const DropdownMenuItem(
+                                value: '',
+                                child: Text('Sin definir'),
+                              ),
+                              ..._invoiceColumns.map(
+                                (column) => DropdownMenuItem(
+                                  value: 'col:$column',
+                                  child: Text(column),
+                                ),
+                              ),
+                              ..._availableExtractedVariables.map(
+                                (variable) => DropdownMenuItem(
+                                  value: 'var:${variable.name}',
+                                  child: Text('Variable: ${variable.name}'),
+                                ),
+                              ),
+                            ],
+                            onChanged: (value) => setState(() {
+                              _matchingSelection = value ?? '';
+                            }),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            initialValue:
+                                _uomSelection.isEmpty ? null : _uomSelection,
+                            decoration: const InputDecoration(
+                              labelText: 'UOM Column',
+                              border: OutlineInputBorder(),
+                            ),
+                            items: [
+                              const DropdownMenuItem(
+                                value: '',
+                                child: Text('Sin definir'),
+                              ),
+                              ..._invoiceColumns.map(
+                                (column) => DropdownMenuItem(
+                                  value: 'col:$column',
+                                  child: Text(column),
+                                ),
+                              ),
+                              ..._availableExtractedVariables.map(
+                                (variable) => DropdownMenuItem(
+                                  value: 'var:${variable.name}',
+                                  child: Text('Variable: ${variable.name}'),
+                                ),
+                              ),
+                            ],
+                            onChanged: (value) => setState(() {
+                              _uomSelection = value ?? '';
+                            }),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextField(
-                      controller: _uomColumnController,
-                      decoration: const InputDecoration(
-                        labelText: 'Columna unidad / pack',
-                        border: OutlineInputBorder(),
-                      ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            initialValue: _thousandsSeparator,
+                            decoration: const InputDecoration(
+                              labelText: 'Separador miles',
+                              border: OutlineInputBorder(),
+                            ),
+                            onChanged: (value) =>
+                                _thousandsSeparator = value,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextFormField(
+                            initialValue: _decimalSeparator,
+                            decoration: const InputDecoration(
+                              labelText: 'Separador decimal',
+                              border: OutlineInputBorder(),
+                            ),
+                            onChanged: (value) => _decimalSeparator = value,
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  SizedBox(
-                    width: 160,
-                    child: TextField(
-                      controller: _thousandsController,
-                      decoration: const InputDecoration(
-                        labelText: 'Miles',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  SizedBox(
-                    width: 160,
-                    child: TextField(
-                      controller: _decimalController,
-                      decoration: const InputDecoration(
-                        labelText: 'Decimal',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      'Como Test-2: columnas, filtros y variables viven en JSON avanzado.',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _postPromptController,
-                minLines: 2,
-                maxLines: 5,
-                decoration: const InputDecoration(
-                  labelText: 'Ajuste post-extraccion',
-                  border: OutlineInputBorder(),
+                  ],
                 ),
               ),
-              const SizedBox(height: 16),
-              ExpansionTile(
-                initiallyExpanded: false,
-                title: const Text('Avanzado Test-2'),
-                children: [
-                  TextField(
-                    controller: _columnConfigController,
-                    minLines: 5,
-                    maxLines: 10,
-                    style: const TextStyle(fontFamily: 'monospace'),
-                    decoration: const InputDecoration(
-                      labelText: 'column_config',
-                      border: OutlineInputBorder(),
+              const SizedBox(height: 12),
+              _ConfigSectionCard(
+                title: 'Variables',
+                subtitle:
+                    'Variables IA, regex, value map, formula o numéricas fijas.',
+                trailing: FilledButton.icon(
+                  onPressed: () => _openVariableDialog(),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Agregar'),
+                ),
+                child: Column(
+                  children: _variables.isEmpty
+                      ? const [
+                          _EmptyPanel(
+                            title: 'Sin variables',
+                            description:
+                                'Agrega variables para acercarte al flujo de extracción de Test-2.',
+                          ),
+                        ]
+                      : _variables.asMap().entries.map((entry) {
+                          final index = entry.key;
+                          final variable = entry.value;
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: ListTile(
+                              tileColor: theme.colorScheme.surfaceContainerHighest
+                                  .withValues(alpha: 0.35),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              title: Text(variable.name),
+                              subtitle: Text(
+                                [
+                                  variable.category,
+                                  variable.method,
+                                  variable.type,
+                                  if (variable.sourceColumn?.isNotEmpty == true)
+                                    'from ${variable.sourceColumn}',
+                                ].join(' · '),
+                              ),
+                              trailing: Wrap(
+                                spacing: 8,
+                                children: [
+                                  IconButton(
+                                    onPressed: () => _openVariableDialog(
+                                      variable: variable,
+                                      index: index,
+                                    ),
+                                    icon: const Icon(Icons.edit_outlined),
+                                  ),
+                                  IconButton(
+                                    onPressed: () => setState(() {
+                                      _variables = _variables
+                                          .where((item) => item != variable)
+                                          .toList(growable: false);
+                                    }),
+                                    icon: const Icon(Icons.delete_outline),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }).toList(growable: false),
+                ),
+              ),
+              const SizedBox(height: 12),
+              _ConfigSectionCard(
+                title: 'Column Mappings',
+                subtitle:
+                    'Mapeo ERP igual a Test-2: invoice, mapping, variable, formula o blank.',
+                child: Column(
+                  children: _columnMappings.isEmpty
+                      ? const [
+                          _EmptyPanel(
+                            title: 'Sin columnas ERP',
+                            description:
+                                'Crea o elige un ERP para editar sus columnas de salida.',
+                          ),
+                        ]
+                      : _columnMappings.asMap().entries.map((entry) {
+                          final index = entry.key;
+                          final mapping = entry.value;
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Column(
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      flex: 2,
+                                      child: Text(
+                                        mapping.erpColumn,
+                                        style: theme.textTheme.titleSmall
+                                            ?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      flex: 2,
+                                      child: DropdownButtonFormField<String>(
+                                        initialValue: mapping.type,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Tipo',
+                                          border: OutlineInputBorder(),
+                                        ),
+                                        items: const [
+                                          DropdownMenuItem(
+                                            value: 'blank',
+                                            child: Text('Blank'),
+                                          ),
+                                          DropdownMenuItem(
+                                            value: 'invoice',
+                                            child: Text('Invoice'),
+                                          ),
+                                          DropdownMenuItem(
+                                            value: 'mapping',
+                                            child: Text('Mapping'),
+                                          ),
+                                          DropdownMenuItem(
+                                            value: 'variable',
+                                            child: Text('Variable'),
+                                          ),
+                                          DropdownMenuItem(
+                                            value: 'formula',
+                                            child: Text('Formula'),
+                                          ),
+                                        ],
+                                        onChanged: (value) => setState(() {
+                                          _columnMappings[index] =
+                                              DocumentColumnMapping(
+                                            erpColumn: mapping.erpColumn,
+                                            type: value ?? 'blank',
+                                            invoiceColumn:
+                                                mapping.invoiceColumn,
+                                            mappingColumn:
+                                                mapping.mappingColumn,
+                                            variableName:
+                                                mapping.variableName,
+                                            formula: mapping.formula,
+                                            decimals: mapping.decimals,
+                                          );
+                                        }),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    SizedBox(
+                                      width: 110,
+                                      child: TextFormField(
+                                        initialValue:
+                                            mapping.decimals?.toString() ?? '',
+                                        decoration: const InputDecoration(
+                                          labelText: 'Decimals',
+                                          border: OutlineInputBorder(),
+                                        ),
+                                        keyboardType:
+                                            TextInputType.number,
+                                        onChanged: (value) => setState(() {
+                                          _columnMappings[index] =
+                                              DocumentColumnMapping(
+                                            erpColumn: mapping.erpColumn,
+                                            type: mapping.type,
+                                            invoiceColumn:
+                                                mapping.invoiceColumn,
+                                            mappingColumn:
+                                                mapping.mappingColumn,
+                                            variableName:
+                                                mapping.variableName,
+                                            formula: mapping.formula,
+                                            decimals:
+                                                int.tryParse(value.trim()),
+                                          );
+                                        }),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 12),
+                                if (mapping.type == 'invoice')
+                                  DropdownButtonFormField<String>(
+                                    initialValue: mapping.invoiceColumn,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Invoice Column',
+                                      border: OutlineInputBorder(),
+                                    ),
+                                    items: _invoiceColumns
+                                        .map(
+                                          (column) => DropdownMenuItem(
+                                            value: column,
+                                            child: Text(column),
+                                          ),
+                                        )
+                                        .toList(growable: false),
+                                    onChanged: (value) => setState(() {
+                                      _columnMappings[index] =
+                                          DocumentColumnMapping(
+                                        erpColumn: mapping.erpColumn,
+                                        type: mapping.type,
+                                        invoiceColumn: value,
+                                        mappingColumn:
+                                            mapping.mappingColumn,
+                                        variableName: mapping.variableName,
+                                        formula: mapping.formula,
+                                        decimals: mapping.decimals,
+                                      );
+                                    }),
+                                  ),
+                                if (mapping.type == 'mapping')
+                                  DropdownButtonFormField<String>(
+                                    initialValue: mapping.mappingColumn,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Mapping Column',
+                                      border: OutlineInputBorder(),
+                                    ),
+                                    items: _mappingColumns
+                                        .map(
+                                          (column) => DropdownMenuItem(
+                                            value: column,
+                                            child: Text(column),
+                                          ),
+                                        )
+                                        .toList(growable: false),
+                                    onChanged: (value) => setState(() {
+                                      _columnMappings[index] =
+                                          DocumentColumnMapping(
+                                        erpColumn: mapping.erpColumn,
+                                        type: mapping.type,
+                                        invoiceColumn:
+                                            mapping.invoiceColumn,
+                                        mappingColumn: value,
+                                        variableName: mapping.variableName,
+                                        formula: mapping.formula,
+                                        decimals: mapping.decimals,
+                                      );
+                                    }),
+                                  ),
+                                if (mapping.type == 'variable')
+                                  DropdownButtonFormField<String>(
+                                    initialValue: mapping.variableName,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Variable',
+                                      border: OutlineInputBorder(),
+                                    ),
+                                    items: _variables
+                                        .map(
+                                          (variable) => DropdownMenuItem(
+                                            value: variable.name,
+                                            child: Text(variable.name),
+                                          ),
+                                        )
+                                        .toList(growable: false),
+                                    onChanged: (value) => setState(() {
+                                      _columnMappings[index] =
+                                          DocumentColumnMapping(
+                                        erpColumn: mapping.erpColumn,
+                                        type: mapping.type,
+                                        invoiceColumn:
+                                            mapping.invoiceColumn,
+                                        mappingColumn:
+                                            mapping.mappingColumn,
+                                        variableName: value,
+                                        formula: mapping.formula,
+                                        decimals: mapping.decimals,
+                                      );
+                                    }),
+                                  ),
+                                if (mapping.type == 'formula')
+                                  TextFormField(
+                                    initialValue: mapping.formula ?? '',
+                                    decoration: const InputDecoration(
+                                      labelText: 'Formula',
+                                      border: OutlineInputBorder(),
+                                    ),
+                                    onChanged: (value) => setState(() {
+                                      _columnMappings[index] =
+                                          DocumentColumnMapping(
+                                        erpColumn: mapping.erpColumn,
+                                        type: mapping.type,
+                                        invoiceColumn:
+                                            mapping.invoiceColumn,
+                                        mappingColumn:
+                                            mapping.mappingColumn,
+                                        variableName: mapping.variableName,
+                                        formula: value,
+                                        decimals: mapping.decimals,
+                                      );
+                                    }),
+                                  ),
+                              ],
+                            ),
+                          );
+                        }).toList(growable: false),
+                ),
+              ),
+              const SizedBox(height: 12),
+              _ConfigSectionCard(
+                title: 'Row Filters',
+                subtitle: 'Filtros de filas igual al flujo Test-2.',
+                child: Column(
+                  children: [
+                    ..._rowFilters.asMap().entries.map((entry) {
+                      final index = entry.key;
+                      final filter = entry.value;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: DropdownButtonFormField<String>(
+                                initialValue: filter.column,
+                                decoration: const InputDecoration(
+                                  labelText: 'Columna',
+                                  border: OutlineInputBorder(),
+                                ),
+                                items: _invoiceColumns
+                                    .map(
+                                      (column) => DropdownMenuItem(
+                                        value: column,
+                                        child: Text(column),
+                                      ),
+                                    )
+                                    .toList(growable: false),
+                                onChanged: (value) => setState(() {
+                                  _rowFilters[index] = DocumentRowFilter(
+                                    column: value ?? '',
+                                    condition: filter.condition,
+                                    value: filter.value,
+                                  );
+                                }),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            SizedBox(
+                              width: 140,
+                              child: DropdownButtonFormField<String>(
+                                initialValue: filter.condition,
+                                decoration: const InputDecoration(
+                                  labelText: 'Condición',
+                                  border: OutlineInputBorder(),
+                                ),
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'equals',
+                                    child: Text('equals'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'contains',
+                                    child: Text('contains'),
+                                  ),
+                                ],
+                                onChanged: (value) => setState(() {
+                                  _rowFilters[index] = DocumentRowFilter(
+                                    column: filter.column,
+                                    condition: value ?? 'equals',
+                                    value: filter.value,
+                                  );
+                                }),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: TextFormField(
+                                key: ValueKey('filter-$index-${filter.value}'),
+                                initialValue: filter.value,
+                                decoration: const InputDecoration(
+                                  labelText: 'Valor',
+                                  border: OutlineInputBorder(),
+                                ),
+                                onChanged: (value) => setState(() {
+                                  _rowFilters[index] = DocumentRowFilter(
+                                    column: filter.column,
+                                    condition: filter.condition,
+                                    value: value,
+                                  );
+                                }),
+                              ),
+                            ),
+                            IconButton(
+                              onPressed: () => setState(() {
+                                _rowFilters = _rowFilters
+                                    .where((item) => item != filter)
+                                    .toList(growable: false);
+                              }),
+                              icon: const Icon(Icons.delete_outline),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                    const Divider(),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            initialValue:
+                                _newFilterColumn.isEmpty ? null : _newFilterColumn,
+                            decoration: const InputDecoration(
+                              labelText: 'Nueva columna',
+                              border: OutlineInputBorder(),
+                            ),
+                            items: _invoiceColumns
+                                .map(
+                                  (column) => DropdownMenuItem(
+                                    value: column,
+                                    child: Text(column),
+                                  ),
+                                )
+                                .toList(growable: false),
+                            onChanged: (value) => setState(() {
+                              _newFilterColumn = value ?? '';
+                            }),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        SizedBox(
+                          width: 140,
+                          child: DropdownButtonFormField<String>(
+                            initialValue: _newFilterCondition,
+                            decoration: const InputDecoration(
+                              labelText: 'Condición',
+                              border: OutlineInputBorder(),
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                value: 'equals',
+                                child: Text('equals'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'contains',
+                                child: Text('contains'),
+                              ),
+                            ],
+                            onChanged: (value) => setState(() {
+                              _newFilterCondition = value ?? 'equals';
+                            }),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: _newFilterValueController,
+                            decoration: const InputDecoration(
+                              labelText: 'Valor',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        FilledButton(
+                          onPressed: () {
+                            if (_newFilterColumn.trim().isEmpty ||
+                                _newFilterValueController.text.trim().isEmpty) {
+                              return;
+                            }
+                            setState(() {
+                              _rowFilters = [
+                                ..._rowFilters,
+                                DocumentRowFilter(
+                                  column: _newFilterColumn,
+                                  condition: _newFilterCondition,
+                                  value: _newFilterValueController.text.trim(),
+                                ),
+                              ];
+                              _newFilterValueController.clear();
+                            });
+                          },
+                          child: const Text('Agregar'),
+                        ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _rowFiltersController,
-                    minLines: 4,
-                    maxLines: 8,
-                    style: const TextStyle(fontFamily: 'monospace'),
-                    decoration: const InputDecoration(
-                      labelText: 'row_filters',
-                      helperText:
-                          '[{"column":"descripcion","condition":"contains","value":"subtotal"}]',
-                      border: OutlineInputBorder(),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              _ConfigSectionCard(
+                title: 'Total Value Columns',
+                subtitle:
+                    'Marca columnas ERP que representan totales calculados.',
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: _columnMappings
+                      .map((mapping) => FilterChip(
+                            label: Text(mapping.erpColumn),
+                            selected:
+                                _totalValueColumns.contains(mapping.erpColumn),
+                            onSelected: (selected) => setState(() {
+                              if (selected) {
+                                _totalValueColumns = [
+                                  ..._totalValueColumns,
+                                  mapping.erpColumn,
+                                ];
+                              } else {
+                                _totalValueColumns = _totalValueColumns
+                                    .where((item) => item != mapping.erpColumn)
+                                    .toList(growable: false);
+                              }
+                            }),
+                          ))
+                      .toList(growable: false),
+                ),
+              ),
+              const SizedBox(height: 12),
+              _ConfigSectionCard(
+                title: 'Advanced',
+                subtitle:
+                    'Solo deja JSON donde todavía hace falta: column_config y post prompt.',
+                child: Column(
+                  children: [
+                    TextField(
+                      controller: _postPromptController,
+                      minLines: 2,
+                      maxLines: 5,
+                      decoration: const InputDecoration(
+                        labelText: 'Ajuste post-extracción',
+                        border: OutlineInputBorder(),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _variablesController,
-                    minLines: 5,
-                    maxLines: 10,
-                    style: const TextStyle(fontFamily: 'monospace'),
-                    decoration: const InputDecoration(
-                      labelText: 'variables',
-                      helperText:
-                          'Soporta custom_numeric, value_map, regex, formula y ai en prompt Gemini.',
-                      border: OutlineInputBorder(),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _columnConfigController,
+                      minLines: 5,
+                      maxLines: 10,
+                      style: const TextStyle(fontFamily: 'monospace'),
+                      decoration: const InputDecoration(
+                        labelText: 'column_config',
+                        border: OutlineInputBorder(),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ],
           ),
@@ -2664,6 +3354,651 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
         FilledButton(
           onPressed: _isSaving ? null : _save,
           child: Text(_isSaving ? 'Guardando...' : 'Guardar'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ConfigSectionCard extends StatelessWidget {
+  const _ConfigSectionCard({
+    required this.title,
+    required this.subtitle,
+    required this.child,
+    this.trailing,
+  });
+
+  final String title;
+  final String subtitle;
+  final Widget child;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (trailing != null) trailing!,
+            ],
+          ),
+          const SizedBox(height: 16),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+class _VariableEditorDialog extends StatefulWidget {
+  const _VariableEditorDialog({
+    required this.invoiceColumns,
+    this.variable,
+  });
+
+  final List<String> invoiceColumns;
+  final DocumentExtractionVariable? variable;
+
+  @override
+  State<_VariableEditorDialog> createState() => _VariableEditorDialogState();
+}
+
+class _VariableEditorDialogState extends State<_VariableEditorDialog> {
+  late final TextEditingController _nameController;
+  late final TextEditingController _promptController;
+  late final TextEditingController _regexController;
+  late final TextEditingController _formulaController;
+  late final TextEditingController _numericController;
+  late final TextEditingController _fallbackPromptController;
+  late final TextEditingController _fallbackRegexController;
+
+  String _category = 'extracted';
+  String _method = 'ai';
+  String _type = 'text';
+  String _sourceColumn = '';
+  bool _active = true;
+  List<DocumentVariableExample> _examples = const <DocumentVariableExample>[];
+  List<DocumentValueMapRule> _valueMap = const <DocumentValueMapRule>[];
+  bool _useFallback = false;
+  String _fallbackMethod = 'ai';
+  String _fallbackSourceColumn = '';
+  List<DocumentVariableExample> _fallbackExamples =
+      const <DocumentVariableExample>[];
+
+  @override
+  void initState() {
+    super.initState();
+    final variable = widget.variable;
+    _category = variable?.category ?? 'extracted';
+    _method = variable?.method ?? 'ai';
+    _type = variable?.type ?? 'text';
+    _sourceColumn = variable?.sourceColumn ?? '';
+    _active = variable?.active ?? true;
+    _examples = List<DocumentVariableExample>.from(
+      variable?.examples ?? const <DocumentVariableExample>[],
+    );
+    _valueMap = List<DocumentValueMapRule>.from(
+      variable?.valueMap ?? const <DocumentValueMapRule>[],
+    );
+    _useFallback = variable?.fallback != null;
+    _fallbackMethod = variable?.fallback?.method ?? 'ai';
+    _fallbackSourceColumn = variable?.fallback?.sourceColumn ?? '';
+    _fallbackExamples = List<DocumentVariableExample>.from(
+      variable?.fallback?.examples ?? const <DocumentVariableExample>[],
+    );
+    _nameController = TextEditingController(text: variable?.name ?? '');
+    _promptController = TextEditingController(text: variable?.prompt ?? '');
+    _regexController =
+        TextEditingController(text: variable?.regexPattern ?? '');
+    _formulaController = TextEditingController(text: variable?.formula ?? '');
+    _numericController = TextEditingController(
+      text: variable?.numericValue?.toString() ?? '',
+    );
+    _fallbackPromptController = TextEditingController(
+      text: variable?.fallback?.prompt ?? '',
+    );
+    _fallbackRegexController = TextEditingController(
+      text: variable?.fallback?.regexPattern ?? '',
+    );
+    if (_examples.isEmpty) {
+      _examples = const <DocumentVariableExample>[
+        DocumentVariableExample(),
+      ];
+    }
+    if (_valueMap.isEmpty) {
+      _valueMap = const <DocumentValueMapRule>[
+        DocumentValueMapRule(),
+      ];
+    }
+    if (_fallbackExamples.isEmpty) {
+      _fallbackExamples = const <DocumentVariableExample>[
+        DocumentVariableExample(),
+      ];
+    }
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _promptController.dispose();
+    _regexController.dispose();
+    _formulaController.dispose();
+    _numericController.dispose();
+    _fallbackPromptController.dispose();
+    _fallbackRegexController.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final name = _nameController.text.trim();
+    if (name.isEmpty) return;
+    Navigator.of(context).pop(
+      DocumentExtractionVariable(
+        name: name,
+        category: _category,
+        method: _category == 'custom_numeric' ? 'custom_numeric' : _method,
+        type: _type,
+        active: _active,
+        numericValue:
+            _category == 'custom_numeric' ? num.tryParse(_numericController.text.trim()) : null,
+        sourceColumn: _category == 'custom_numeric'
+            ? null
+            : (_sourceColumn.trim().isEmpty ? null : _sourceColumn),
+        regexPattern: _method == 'regex' ? _regexController.text.trim() : null,
+        prompt: _method == 'ai' ? _promptController.text.trim() : null,
+        formula: _method == 'formula' ? _formulaController.text.trim() : null,
+        examples: _method == 'ai'
+            ? _examples
+                .where((example) =>
+                    example.input.trim().isNotEmpty ||
+                    example.output.trim().isNotEmpty)
+                .toList(growable: false)
+            : const <DocumentVariableExample>[],
+        valueMap: _method == 'value_map'
+            ? _valueMap
+                .where((rule) => rule.key.trim().isNotEmpty)
+                .toList(growable: false)
+            : const <DocumentValueMapRule>[],
+        fallback: !_useFallback
+            ? null
+            : DocumentVariableFallback(
+                method: _fallbackMethod,
+                prompt: _fallbackMethod == 'ai'
+                    ? _fallbackPromptController.text.trim()
+                    : null,
+                regexPattern: _fallbackMethod == 'regex'
+                    ? _fallbackRegexController.text.trim()
+                    : null,
+                sourceColumn: _fallbackSourceColumn.trim().isEmpty
+                    ? null
+                    : _fallbackSourceColumn,
+                examples: _fallbackMethod == 'ai'
+                    ? _fallbackExamples
+                        .where((example) =>
+                            example.input.trim().isNotEmpty ||
+                            example.output.trim().isNotEmpty)
+                        .toList(growable: false)
+                    : const <DocumentVariableExample>[],
+              ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.variable == null ? 'Agregar variable' : 'Editar variable'),
+      content: SizedBox(
+        width: 820,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _category,
+                      decoration: const InputDecoration(
+                        labelText: 'Category',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'extracted',
+                          child: Text('Extracted'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'custom_numeric',
+                          child: Text('Custom Numeric'),
+                        ),
+                      ],
+                      onChanged: (value) => setState(() {
+                        _category = value ?? 'extracted';
+                      }),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextField(
+                      controller: _nameController,
+                      decoration: const InputDecoration(
+                        labelText: 'Variable name',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              SwitchListTile(
+                value: _active,
+                onChanged: (value) => setState(() => _active = value),
+                title: const Text('Variable activa'),
+                contentPadding: EdgeInsets.zero,
+              ),
+              if (_category == 'custom_numeric') ...[
+                TextField(
+                  controller: _numericController,
+                  decoration: const InputDecoration(
+                    labelText: 'Numeric value',
+                    border: OutlineInputBorder(),
+                  ),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                ),
+              ] else ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: _method,
+                        decoration: const InputDecoration(
+                          labelText: 'Method',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: const [
+                          DropdownMenuItem(value: 'ai', child: Text('AI')),
+                          DropdownMenuItem(value: 'regex', child: Text('Regex')),
+                          DropdownMenuItem(
+                            value: 'value_map',
+                            child: Text('Value Map'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'formula',
+                            child: Text('Formula'),
+                          ),
+                        ],
+                        onChanged: (value) => setState(() {
+                          _method = value ?? 'ai';
+                        }),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: _type,
+                        decoration: const InputDecoration(
+                          labelText: 'Type',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: const [
+                          DropdownMenuItem(value: 'text', child: Text('Text')),
+                          DropdownMenuItem(
+                            value: 'integer',
+                            child: Text('Integer'),
+                          ),
+                          DropdownMenuItem(value: 'float', child: Text('Float')),
+                          DropdownMenuItem(
+                            value: 'boolean',
+                            child: Text('Boolean'),
+                          ),
+                        ],
+                        onChanged: (value) => setState(() {
+                          _type = value ?? 'text';
+                        }),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue:
+                      _sourceColumn.isEmpty ? null : _sourceColumn,
+                  decoration: const InputDecoration(
+                    labelText: 'Invoice column',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: [
+                    const DropdownMenuItem(
+                      value: '',
+                      child: Text('Fila completa'),
+                    ),
+                    ...widget.invoiceColumns.map(
+                      (column) => DropdownMenuItem(
+                        value: column,
+                        child: Text(column),
+                      ),
+                    ),
+                  ],
+                  onChanged: (value) => setState(() {
+                    _sourceColumn = value ?? '';
+                  }),
+                ),
+                const SizedBox(height: 12),
+                if (_method == 'ai')
+                  TextField(
+                    controller: _promptController,
+                    minLines: 2,
+                    maxLines: 4,
+                    decoration: const InputDecoration(
+                      labelText: 'Prompt',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                if (_method == 'regex')
+                  TextField(
+                    controller: _regexController,
+                    decoration: const InputDecoration(
+                      labelText: 'Regex',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                if (_method == 'formula')
+                  TextField(
+                    controller: _formulaController,
+                    decoration: const InputDecoration(
+                      labelText: 'Formula',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                if (_method == 'value_map')
+                  Column(
+                    children: _valueMap.asMap().entries.map((entry) {
+                      final index = entry.key;
+                      final rule = entry.value;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 130,
+                              child: DropdownButtonFormField<String>(
+                                initialValue: rule.matchType,
+                                decoration: const InputDecoration(
+                                  labelText: 'Match',
+                                  border: OutlineInputBorder(),
+                                ),
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'exact',
+                                    child: Text('Exact'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'contains',
+                                    child: Text('Contains'),
+                                  ),
+                                ],
+                                onChanged: (value) => setState(() {
+                                  _valueMap[index] = DocumentValueMapRule(
+                                    key: rule.key,
+                                    value: rule.value,
+                                    matchType: value ?? 'exact',
+                                  );
+                                }),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: TextFormField(
+                                initialValue: rule.key,
+                                decoration: const InputDecoration(
+                                  labelText: 'Key',
+                                  border: OutlineInputBorder(),
+                                ),
+                                onChanged: (value) => setState(() {
+                                  _valueMap[index] = DocumentValueMapRule(
+                                    key: value,
+                                    value: rule.value,
+                                    matchType: rule.matchType,
+                                  );
+                                }),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: TextFormField(
+                                initialValue: rule.value,
+                                decoration: const InputDecoration(
+                                  labelText: 'Value',
+                                  border: OutlineInputBorder(),
+                                ),
+                                onChanged: (value) => setState(() {
+                                  _valueMap[index] = DocumentValueMapRule(
+                                    key: rule.key,
+                                    value: value,
+                                    matchType: rule.matchType,
+                                  );
+                                }),
+                              ),
+                            ),
+                            IconButton(
+                              onPressed: () => setState(() {
+                                _valueMap = _valueMap
+                                    .where((item) => item != rule)
+                                    .toList(growable: false);
+                              }),
+                              icon: const Icon(Icons.delete_outline),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(growable: false),
+                  ),
+                if (_method == 'value_map')
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: () => setState(() {
+                        _valueMap = [
+                          ..._valueMap,
+                          const DocumentValueMapRule(),
+                        ];
+                      }),
+                      icon: const Icon(Icons.add),
+                      label: const Text('Agregar fila value map'),
+                    ),
+                  ),
+                if (_method == 'ai') ...[
+                  const SizedBox(height: 12),
+                  ..._examples.asMap().entries.map((entry) {
+                    final index = entry.key;
+                    final example = entry.value;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              initialValue: example.input,
+                              decoration: const InputDecoration(
+                                labelText: 'Input',
+                                border: OutlineInputBorder(),
+                              ),
+                              onChanged: (value) => setState(() {
+                                _examples[index] = DocumentVariableExample(
+                                  input: value,
+                                  output: example.output,
+                                );
+                              }),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextFormField(
+                              initialValue: example.output,
+                              decoration: const InputDecoration(
+                                labelText: 'Output',
+                                border: OutlineInputBorder(),
+                              ),
+                              onChanged: (value) => setState(() {
+                                _examples[index] = DocumentVariableExample(
+                                  input: example.input,
+                                  output: value,
+                                );
+                              }),
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => setState(() {
+                              _examples = _examples
+                                  .where((item) => item != example)
+                                  .toList(growable: false);
+                            }),
+                            icon: const Icon(Icons.delete_outline),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: () => setState(() {
+                        _examples = [
+                          ..._examples,
+                          const DocumentVariableExample(),
+                        ];
+                      }),
+                      icon: const Icon(Icons.add),
+                      label: const Text('Agregar ejemplo'),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                SwitchListTile(
+                  value: _useFallback,
+                  onChanged: (value) => setState(() => _useFallback = value),
+                  title: const Text('Usar fallback'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+                if (_useFallback) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          initialValue: _fallbackMethod,
+                          decoration: const InputDecoration(
+                            labelText: 'Fallback method',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: const [
+                            DropdownMenuItem(value: 'ai', child: Text('AI')),
+                            DropdownMenuItem(
+                              value: 'regex',
+                              child: Text('Regex'),
+                            ),
+                          ],
+                          onChanged: (value) => setState(() {
+                            _fallbackMethod = value ?? 'ai';
+                          }),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          initialValue: _fallbackSourceColumn.isEmpty
+                              ? null
+                              : _fallbackSourceColumn,
+                          decoration: const InputDecoration(
+                            labelText: 'Fallback source',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: [
+                            const DropdownMenuItem(
+                              value: '',
+                              child: Text('Fila completa'),
+                            ),
+                            ...widget.invoiceColumns.map(
+                              (column) => DropdownMenuItem(
+                                value: column,
+                                child: Text(column),
+                              ),
+                            ),
+                          ],
+                          onChanged: (value) => setState(() {
+                            _fallbackSourceColumn = value ?? '';
+                          }),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (_fallbackMethod == 'ai')
+                    TextField(
+                      controller: _fallbackPromptController,
+                      minLines: 2,
+                      maxLines: 4,
+                      decoration: const InputDecoration(
+                        labelText: 'Fallback prompt',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  if (_fallbackMethod == 'regex')
+                    TextField(
+                      controller: _fallbackRegexController,
+                      decoration: const InputDecoration(
+                        labelText: 'Fallback regex',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                ],
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: _save,
+          child: const Text('Guardar'),
         ),
       ],
     );
