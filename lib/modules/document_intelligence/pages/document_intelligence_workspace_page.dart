@@ -735,6 +735,7 @@ class _DocumentIntelligenceMatchingPageState
   bool _isLoading = true;
   String? _errorMessage;
   List<DocumentLineMatch> _matches = const <DocumentLineMatch>[];
+  bool _isResolving = false;
 
   @override
   void initState() {
@@ -859,7 +860,14 @@ class _DocumentIntelligenceMatchingPageState
                 else
                   ...unresolved.take(20).map((match) => Padding(
                         padding: const EdgeInsets.only(bottom: 12),
-                        child: _LineMatchCard(match: match),
+                        child: _LineMatchCard(
+                          match: match,
+                          onResolve: _isResolving
+                              ? null
+                              : () => _openResolveDialog(match),
+                          onIgnore:
+                              _isResolving ? null : () => _ignoreMatch(match),
+                        ),
                       )),
               ],
             ],
@@ -867,6 +875,39 @@ class _DocumentIntelligenceMatchingPageState
         ),
       ),
     );
+  }
+
+  Future<void> _openResolveDialog(DocumentLineMatch match) async {
+    final resolved = await showDialog<bool>(
+      context: context,
+      builder: (context) => _ProductResolveDialog(
+        service: _service,
+        match: match,
+      ),
+    );
+    if (resolved == true) await _load();
+  }
+
+  Future<void> _ignoreMatch(DocumentLineMatch match) async {
+    setState(() {
+      _isResolving = true;
+      _errorMessage = null;
+    });
+    try {
+      await _service.ignoreLineMatch(match.id);
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'No se pudo ignorar la linea: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isResolving = false;
+        });
+      }
+    }
   }
 }
 
@@ -1757,8 +1798,12 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
         rowFilters: _parseJsonList(_rowFiltersController.text)
             .map(DocumentRowFilter.fromJson)
             .toList(growable: false),
-        matchingColumn: _emptyToNull(_matchingColumnController.text),
-        uomColumn: _emptyToNull(_uomColumnController.text),
+        matchingSource: DocumentTemplateSourceRef(
+          invoiceColumn: _emptyToNull(_matchingColumnController.text),
+        ),
+        uomSource: DocumentTemplateSourceRef(
+          invoiceColumn: _emptyToNull(_uomColumnController.text),
+        ),
         thousandsSeparator: _thousandsController.text,
         decimalSeparator: _decimalController.text,
         variables: _parseJsonList(_variablesController.text)
@@ -2057,9 +2102,15 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
 }
 
 class _LineMatchCard extends StatelessWidget {
-  const _LineMatchCard({required this.match});
+  const _LineMatchCard({
+    required this.match,
+    this.onResolve,
+    this.onIgnore,
+  });
 
   final DocumentLineMatch match;
+  final VoidCallback? onResolve;
+  final VoidCallback? onIgnore;
 
   @override
   Widget build(BuildContext context) {
@@ -2096,11 +2147,234 @@ class _LineMatchCard extends StatelessWidget {
                   _TagChip(
                     label: 'Score: ${match.matchScore!.toStringAsFixed(2)}',
                   ),
+                if (match.matchedProductId != null)
+                  _TagChip(label: 'Producto: ${match.matchedProductId}'),
               ],
             ),
+            if (onResolve != null || onIgnore != null) ...[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (onResolve != null)
+                    FilledButton.icon(
+                      onPressed: onResolve,
+                      icon: const Icon(Icons.link),
+                      label: const Text('Resolver'),
+                    ),
+                  if (onIgnore != null)
+                    OutlinedButton.icon(
+                      onPressed: onIgnore,
+                      icon: const Icon(Icons.block),
+                      label: const Text('Ignorar'),
+                    ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
+    );
+  }
+}
+
+class _ProductResolveDialog extends StatefulWidget {
+  const _ProductResolveDialog({
+    required this.service,
+    required this.match,
+  });
+
+  final DocumentIntelligenceService service;
+  final DocumentLineMatch match;
+
+  @override
+  State<_ProductResolveDialog> createState() => _ProductResolveDialogState();
+}
+
+class _ProductResolveDialogState extends State<_ProductResolveDialog> {
+  late final TextEditingController _searchController;
+  bool _isLoading = true;
+  bool _isSaving = false;
+  String? _error;
+  List<DocumentProductCandidate> _products = const <DocumentProductCandidate>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _searchController =
+        TextEditingController(text: widget.match.rawDescription);
+    _search();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search() async {
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
+    try {
+      final products = await widget.service.searchProducts(
+        _searchController.text,
+      );
+      if (!mounted) return;
+      setState(() {
+        _products = products;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'No se pudo buscar productos: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _resolve(DocumentProductCandidate product) async {
+    setState(() {
+      _isSaving = true;
+      _error = null;
+    });
+    try {
+      await widget.service.resolveLineMatch(
+        matchId: widget.match.id,
+        product: product,
+      );
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'No se pudo resolver: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSaving = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _createProduct() async {
+    setState(() {
+      _isSaving = true;
+      _error = null;
+    });
+    try {
+      await widget.service.createProductFromLineMatch(widget.match.id);
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'No se pudo crear el producto: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSaving = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Resolver linea'),
+      content: SizedBox(
+        width: 720,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.match.rawDescription),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _searchController,
+                    decoration: const InputDecoration(
+                      labelText: 'Buscar producto',
+                      border: OutlineInputBorder(),
+                    ),
+                    onSubmitted: (_) => _search(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  onPressed: _isLoading ? null : _search,
+                  icon: const Icon(Icons.search),
+                  label: const Text('Buscar'),
+                ),
+              ],
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              _ErrorBanner(message: _error!),
+            ],
+            const SizedBox(height: 12),
+            if (_isLoading)
+              const Center(
+                  child: Padding(
+                padding: EdgeInsets.all(24),
+                child: CircularProgressIndicator(),
+              ))
+            else if (_products.isEmpty)
+              const _EmptyPanel(
+                title: 'Sin candidatos',
+                description: 'Prueba con menos palabras o con el SKU.',
+              )
+            else
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: _products.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final product = _products[index];
+                    return ListTile(
+                      title: Text(product.name),
+                      subtitle: Text(
+                        [
+                          if (product.sku.isNotEmpty) 'SKU ${product.sku}',
+                          if (product.supplierName?.isNotEmpty == true)
+                            product.supplierName!,
+                          'Costo ${product.cost.toStringAsFixed(0)}',
+                        ].join(' · '),
+                      ),
+                      trailing: FilledButton(
+                        onPressed: _isSaving ? null : () => _resolve(product),
+                        child: const Text('Usar'),
+                      ),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton.icon(
+          onPressed: _isSaving ? null : _createProduct,
+          icon: const Icon(Icons.add_box_outlined),
+          label: const Text('Crear producto'),
+        ),
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Cerrar'),
+        ),
+      ],
     );
   }
 }

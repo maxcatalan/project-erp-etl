@@ -530,6 +530,24 @@ class _DocumentIntelligencePageState extends State<DocumentIntelligencePage> {
             ),
           ),
           actions: [
+            if (ingestion.supplierId != null &&
+                ingestion.status == DocumentIngestionStatus.analyzed)
+              TextButton(
+                onPressed: () async {
+                  Navigator.of(dialogContext).pop();
+                  await _saveTemplateFromIngestion(ingestion);
+                },
+                child: const Text('Guardar plantilla'),
+              ),
+            if (ingestion.status == DocumentIngestionStatus.analyzed ||
+                ingestion.status == DocumentIngestionStatus.reviewed)
+              TextButton(
+                onPressed: () async {
+                  Navigator.of(dialogContext).pop();
+                  await _createPurchaseDraft(ingestion);
+                },
+                child: const Text('Crear borrador compra'),
+              ),
             TextButton(
               onPressed: () async {
                 Navigator.of(dialogContext).pop();
@@ -545,6 +563,68 @@ class _DocumentIntelligencePageState extends State<DocumentIntelligencePage> {
         );
       },
     );
+  }
+
+  Future<void> _saveTemplateFromIngestion(DocumentIngestion ingestion) async {
+    setState(() {
+      _isProcessing = true;
+      _errorMessage = null;
+    });
+    try {
+      await _service.createConfigFromIngestion(ingestion.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Plantilla guardada desde documento.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'No se pudo guardar la plantilla: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isProcessing = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _createPurchaseDraft(DocumentIngestion ingestion) async {
+    setState(() {
+      _isProcessing = true;
+      _errorMessage = null;
+    });
+    try {
+      final result = await _service.createPurchaseDraftFromIngestion(
+        ingestion.id,
+      );
+      await _loadIngestions();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Borrador ${result.invoiceNumber} creado con ${result.itemCount} lineas'
+            '${result.unmatchedCount > 0 ? ' (${result.unmatchedCount} sin match)' : ''}.',
+          ),
+          action: SnackBarAction(
+            label: 'Abrir',
+            onPressed: () => context.go('/purchases/${result.invoiceId}'),
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'No se pudo crear el borrador: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isProcessing = false;
+        });
+      }
+    }
   }
 
   Future<void> _verifyColumns(DocumentIngestion ingestion) async {
