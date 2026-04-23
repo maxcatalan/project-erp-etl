@@ -4020,25 +4020,22 @@ class _ErpEditorDialog extends StatefulWidget {
 
 class _ErpEditorDialogState extends State<_ErpEditorDialog> {
   late final TextEditingController _nameController;
-  late final TextEditingController _columnsController;
   bool _isSaving = false;
   String? _error;
+  List<String> _columns = const <String>[];
 
   @override
   void initState() {
     super.initState();
     _nameController = TextEditingController(text: widget.erp?.name ?? '');
-    _columnsController = TextEditingController(
-      text: (widget.erp?.columns ?? const <DocumentIntelligenceErpColumn>[])
-          .map((column) => column.name)
-          .join('\n'),
-    );
+    _columns = (widget.erp?.columns ?? const <DocumentIntelligenceErpColumn>[])
+        .map((column) => column.name)
+        .toList(growable: false);
   }
 
   @override
   void dispose() {
     _nameController.dispose();
-    _columnsController.dispose();
     super.dispose();
   }
 
@@ -4048,18 +4045,13 @@ class _ErpEditorDialogState extends State<_ErpEditorDialog> {
       _error = null;
     });
     try {
-      final columns = _columnsController.text
-          .split('\n')
-          .map((item) => item.trim())
-          .where((item) => item.isNotEmpty)
-          .toList(growable: false);
       await widget.service.saveErpProfile(
         id: widget.erp?.id,
         name: _nameController.text.trim(),
         columns: [
-          for (var i = 0; i < columns.length; i++)
+          for (var i = 0; i < _columns.length; i++)
             DocumentIntelligenceErpColumn(
-              name: columns[i],
+              name: _columns[i].trim(),
               order: i,
             ),
         ],
@@ -4100,14 +4092,62 @@ class _ErpEditorDialogState extends State<_ErpEditorDialog> {
               ),
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: _columnsController,
-              minLines: 6,
-              maxLines: 12,
-              decoration: const InputDecoration(
-                labelText: 'Columnas',
-                helperText: 'Una por línea. Compat Test-2.',
-                border: OutlineInputBorder(),
+            _ConfigSectionCard(
+              title: 'Columnas ERP',
+              subtitle: 'Lista ordenada de output columns.',
+              trailing: OutlinedButton.icon(
+                onPressed: () => setState(() {
+                  _columns = [..._columns, ''];
+                }),
+                icon: const Icon(Icons.add),
+                label: const Text('Agregar'),
+              ),
+              child: Column(
+                children: [
+                  if (_columns.isEmpty)
+                    const _EmptyPanel(
+                      title: 'Sin columnas',
+                      description: 'Agrega columnas para este ERP.',
+                    )
+                  else
+                    ..._columns.asMap().entries.map((entry) {
+                      final index = entry.key;
+                      final column = entry.value;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 36,
+                              child: Text('${index + 1}'),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: TextFormField(
+                                key: ValueKey('erp-col-$index-$column'),
+                                initialValue: column,
+                                decoration: const InputDecoration(
+                                  labelText: 'Nombre columna',
+                                  border: OutlineInputBorder(),
+                                ),
+                                onChanged: (value) => setState(() {
+                                  _columns[index] = value;
+                                }),
+                              ),
+                            ),
+                            IconButton(
+                              onPressed: () => setState(() {
+                                final next = List<String>.from(_columns);
+                                next.removeAt(index);
+                                _columns = next;
+                              }),
+                              icon: const Icon(Icons.delete_outline),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                ],
               ),
             ),
           ],
@@ -4144,9 +4184,6 @@ class _VendorEditorDialogState extends State<_VendorEditorDialog> {
   late final TextEditingController _nameController;
   late final TextEditingController _invoiceNameController;
   late final TextEditingController _rutController;
-  late final TextEditingController _imageColumnsController;
-  late final TextEditingController _xmlColumnsController;
-  late final TextEditingController _pdfColumnsController;
 
   bool _isLoading = true;
   bool _isSaving = false;
@@ -4154,6 +4191,7 @@ class _VendorEditorDialogState extends State<_VendorEditorDialog> {
   List<DocumentIntelligenceSupplierOverview> _suppliers =
       const <DocumentIntelligenceSupplierOverview>[];
   String? _supplierId;
+  Map<String, List<String>> _methodColumns = const <String, List<String>>{};
 
   @override
   void initState() {
@@ -4164,15 +4202,17 @@ class _VendorEditorDialogState extends State<_VendorEditorDialog> {
     _invoiceNameController =
         TextEditingController(text: vendor?.invoiceName ?? '');
     _rutController = TextEditingController(text: vendor?.rut ?? '');
-    _imageColumnsController = TextEditingController(
-      text: vendor?.methods['image']?.outputColumns.join('\n') ?? '',
-    );
-    _xmlColumnsController = TextEditingController(
-      text: vendor?.methods['xml']?.outputColumns.join('\n') ?? '',
-    );
-    _pdfColumnsController = TextEditingController(
-      text: vendor?.methods['pdf']?.outputColumns.join('\n') ?? '',
-    );
+    _methodColumns = {
+      'image': List<String>.from(
+        vendor?.methods['image']?.outputColumns ?? const <String>[],
+      ),
+      'xml': List<String>.from(
+        vendor?.methods['xml']?.outputColumns ?? const <String>[],
+      ),
+      'pdf': List<String>.from(
+        vendor?.methods['pdf']?.outputColumns ?? const <String>[],
+      ),
+    };
     _loadSuppliers();
   }
 
@@ -4181,9 +4221,6 @@ class _VendorEditorDialogState extends State<_VendorEditorDialog> {
     _nameController.dispose();
     _invoiceNameController.dispose();
     _rutController.dispose();
-    _imageColumnsController.dispose();
-    _xmlColumnsController.dispose();
-    _pdfColumnsController.dispose();
     super.dispose();
   }
 
@@ -4209,14 +4246,6 @@ class _VendorEditorDialogState extends State<_VendorEditorDialog> {
     }
   }
 
-  List<String> _splitColumns(TextEditingController controller) {
-    return controller.text
-        .split('\n')
-        .map((item) => item.trim())
-        .where((item) => item.isNotEmpty)
-        .toList(growable: false);
-  }
-
   Future<void> _save() async {
     final supplierId = _supplierId;
     if (supplierId == null || supplierId.isEmpty) {
@@ -4230,23 +4259,16 @@ class _VendorEditorDialogState extends State<_VendorEditorDialog> {
     });
     try {
       final methods = <String, DocumentIntelligenceVendorMethod>{};
-      final imageCols = _splitColumns(_imageColumnsController);
-      final xmlCols = _splitColumns(_xmlColumnsController);
-      final pdfCols = _splitColumns(_pdfColumnsController);
-      if (imageCols.isNotEmpty) {
-        methods['image'] = DocumentIntelligenceVendorMethod(
-          outputColumns: imageCols,
-        );
-      }
-      if (xmlCols.isNotEmpty) {
-        methods['xml'] = DocumentIntelligenceVendorMethod(
-          outputColumns: xmlCols,
-        );
-      }
-      if (pdfCols.isNotEmpty) {
-        methods['pdf'] = DocumentIntelligenceVendorMethod(
-          outputColumns: pdfCols,
-        );
+      for (final method in const ['image', 'xml', 'pdf']) {
+        final cols = (_methodColumns[method] ?? const <String>[])
+            .map((item) => item.trim())
+            .where((item) => item.isNotEmpty)
+            .toList(growable: false);
+        if (cols.isNotEmpty) {
+          methods[method] = DocumentIntelligenceVendorMethod(
+            outputColumns: cols,
+          );
+        }
       }
 
       await widget.service.saveVendorProfile(
@@ -4332,35 +4354,88 @@ class _VendorEditorDialogState extends State<_VendorEditorDialog> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    TextField(
-                      controller: _imageColumnsController,
-                      minLines: 3,
-                      maxLines: 6,
-                      decoration: const InputDecoration(
-                        labelText: 'Image outputColumns',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _xmlColumnsController,
-                      minLines: 3,
-                      maxLines: 6,
-                      decoration: const InputDecoration(
-                        labelText: 'XML outputColumns',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _pdfColumnsController,
-                      minLines: 3,
-                      maxLines: 6,
-                      decoration: const InputDecoration(
-                        labelText: 'PDF outputColumns',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
+                    ...const ['image', 'xml', 'pdf'].map((method) {
+                      final columns = _methodColumns[method] ?? const <String>[];
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _ConfigSectionCard(
+                          title: '${method.toUpperCase()} outputColumns',
+                          subtitle:
+                              'Columnas detectables para este método, como en Test-2.',
+                          trailing: OutlinedButton.icon(
+                            onPressed: () => setState(() {
+                              _methodColumns = {
+                                ..._methodColumns,
+                                method: [...columns, ''],
+                              };
+                            }),
+                            icon: const Icon(Icons.add),
+                            label: const Text('Agregar'),
+                          ),
+                          child: Column(
+                            children: [
+                              if (columns.isEmpty)
+                                const _EmptyPanel(
+                                  title: 'Sin columnas',
+                                  description:
+                                      'Agrega output columns para este método.',
+                                )
+                              else
+                                ...columns.asMap().entries.map((entry) {
+                                  final index = entry.key;
+                                  final column = entry.value;
+                                  return Padding(
+                                    padding:
+                                        const EdgeInsets.only(bottom: 12),
+                                    child: Row(
+                                      children: [
+                                        SizedBox(
+                                          width: 36,
+                                          child: Text('${index + 1}'),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: TextFormField(
+                                            key: ValueKey(
+                                              '$method-col-$index-$column',
+                                            ),
+                                            initialValue: column,
+                                            decoration: const InputDecoration(
+                                              labelText: 'Nombre columna',
+                                              border: OutlineInputBorder(),
+                                            ),
+                                            onChanged: (value) => setState(() {
+                                              final next =
+                                                  List<String>.from(columns);
+                                              next[index] = value;
+                                              _methodColumns = {
+                                                ..._methodColumns,
+                                                method: next,
+                                              };
+                                            }),
+                                          ),
+                                        ),
+                                        IconButton(
+                                          onPressed: () => setState(() {
+                                            final next =
+                                                List<String>.from(columns);
+                                            next.removeAt(index);
+                                            _methodColumns = {
+                                              ..._methodColumns,
+                                              method: next,
+                                            };
+                                          }),
+                                          icon: const Icon(Icons.delete_outline),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }),
+                            ],
+                          ),
+                        ),
+                      );
+                    }),
                   ],
                 ),
               ),
