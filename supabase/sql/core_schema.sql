@@ -10560,7 +10560,6 @@ end $$;
 create table if not exists order_items (
   id uuid primary key default gen_random_uuid(),
   tenant_id uuid references tenants(id) on delete cascade not null,
-  tenant_id uuid references tenants(id) on delete cascade not null,
   order_id uuid not null references orders(id) on delete cascade,
   product_id uuid not null references products(id) on delete restrict,
   quantity integer not null,
@@ -18866,10 +18865,14 @@ begin
     raise notice '✓ Added tenant_id to products';
   end if;
 
-  -- Categories
-  if not exists (select 1 from information_schema.columns where table_name = 'categories' and column_name = 'tenant_id') then
-    alter table categories add column tenant_id uuid references tenants(id) on delete cascade;
-    raise notice '✓ Added tenant_id to categories';
+  -- Categories (legacy table, if present)
+  if exists (select 1 from information_schema.tables where table_name = 'categories') then
+    if not exists (select 1 from information_schema.columns where table_name = 'categories' and column_name = 'tenant_id') then
+      alter table categories add column tenant_id uuid references tenants(id) on delete cascade;
+      raise notice '✓ Added tenant_id to categories';
+    end if;
+  else
+    raise notice '⚠ Table categories does not exist, skipping';
   end if;
 
   -- Product Categories
@@ -19235,7 +19238,9 @@ begin
   
   alter table customers enable row level security;
   alter table products enable row level security;
-  alter table categories enable row level security;
+  if exists (select 1 from information_schema.tables where table_name = 'categories') then
+    alter table categories enable row level security;
+  end if;
   alter table product_categories enable row level security;
   alter table product_brands enable row level security;
   alter table stock_movements enable row level security;
@@ -19295,10 +19300,12 @@ begin
   drop policy if exists "products_insert" on products;
   drop policy if exists "products_update" on products;
   drop policy if exists "products_delete" on products;
-  drop policy if exists "categories_select" on categories;
-  drop policy if exists "categories_insert" on categories;
-  drop policy if exists "categories_update" on categories;
-  drop policy if exists "categories_delete" on categories;
+  if exists (select 1 from information_schema.tables where table_name = 'categories') then
+    drop policy if exists "categories_select" on categories;
+    drop policy if exists "categories_insert" on categories;
+    drop policy if exists "categories_update" on categories;
+    drop policy if exists "categories_delete" on categories;
+  end if;
   drop policy if exists "product_categories_select" on product_categories;
   drop policy if exists "product_categories_insert" on product_categories;
   drop policy if exists "product_categories_update" on product_categories;
@@ -21175,8 +21182,13 @@ exception when others then null; end $$;
 -- Drop existing policies first (both anon and authenticated versions)
 drop policy if exists "public_products_select" on products;
 drop policy if exists "public_products_select_authenticated" on products;
-drop policy if exists "public_categories_select" on categories;
-drop policy if exists "public_categories_select_authenticated" on categories;
+do $$
+begin
+  if exists (select 1 from information_schema.tables where table_name = 'categories') then
+    drop policy if exists "public_categories_select" on categories;
+    drop policy if exists "public_categories_select_authenticated" on categories;
+  end if;
+end $$;
 drop policy if exists "public_product_categories_select" on product_categories;
 drop policy if exists "public_product_categories_select_authenticated" on product_categories;
 drop policy if exists "public_website_banners_select" on website_banners;
@@ -23325,8 +23337,6 @@ BEGIN
     -- AUTH LOGIC:
     -- 1. Participant can delete (Standard)
     -- 2. Employee can delete 'support' chats (Shared Inbox)
-    
-    END IF;
 
     -- Get user role
     SELECT role INTO v_user_role FROM user_profiles WHERE user_id = v_user_id;
@@ -23390,7 +23400,12 @@ END;
 $$;
 -- Enable RLS on sales_invoices if not already enabled (it should be)
 ALTER TABLE public.sales_invoices ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.sales_invoice_items ENABLE ROW LEVEL SECURITY;
+do $$
+begin
+  if exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'sales_invoice_items') then
+    alter table public.sales_invoice_items enable row level security;
+  end if;
+end $$;
 
 -- 1. Sales Invoices: Customers can view their own invoices
 CREATE POLICY "Customers can view their own invoices"
@@ -23411,26 +23426,33 @@ USING (
 );
 
 -- 3. Sales Invoice Items: Customers can view items of their invoices
-CREATE POLICY "Customers can view their own invoice items"
-ON public.sales_invoice_items
-FOR SELECT
-TO authenticated
-USING (
-  EXISTS (
-    SELECT 1 FROM public.sales_invoices i
-    WHERE i.id = sales_invoice_items.invoice_id
-    AND i.customer_id = auth.uid()
-  )
-);
-
 -- 4. Sales Invoice Items: Employees can view all items
-CREATE POLICY "Employees can view all invoice items"
-ON public.sales_invoice_items
-FOR SELECT
-TO authenticated
-USING (
-  EXISTS (SELECT 1 FROM public.user_profiles WHERE user_id = auth.uid())
-);
+do $$
+begin
+  if exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'sales_invoice_items') then
+    create policy "Customers can view their own invoice items"
+    on public.sales_invoice_items
+    for select
+    to authenticated
+    using (
+      exists (
+        select 1 from public.sales_invoices i
+        where i.id = sales_invoice_items.invoice_id
+        and i.customer_id = auth.uid()
+      )
+    );
+
+    create policy "Employees can view all invoice items"
+    on public.sales_invoice_items
+    for select
+    to authenticated
+    using (
+      exists (select 1 from public.user_profiles where user_id = auth.uid())
+    );
+  end if;
+exception
+  when duplicate_object then null;
+end $$;
 -- Secure RPC to handle action request responses (bypassing RLS for specific updates)
 create or replace function public.respond_to_action_request(
   p_message_id uuid,

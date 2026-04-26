@@ -1,3 +1,4 @@
+import os
 #!/usr/bin/env python3
 """
 Check what values Odoo accepts for product.template.type field
@@ -6,10 +7,10 @@ Check what values Odoo accepts for product.template.type field
 import xmlrpc.client
 
 # Odoo credentials
-ODOO_URL = "https://vinabike.odoo.com"
-ODOO_DB = "vinabike"
-ODOO_USERNAME = "vinabikechile@gmail.com"
-ODOO_API_KEY = "b9b8a246da7deeea272a4679e24baa68ebfb7e7e"
+ODOO_URL = os.environ.get("ODOO_URL", "")
+ODOO_DB = os.environ.get("ODOO_DB", "")
+ODOO_USERNAME = os.environ.get("ODOO_USERNAME", "")
+ODOO_API_KEY = os.environ.get("ODOO_API_KEY", "")
 
 print("Connecting to Odoo...")
 common = xmlrpc.client.ServerProxy(f'{ODOO_URL}/xmlrpc/2/common')

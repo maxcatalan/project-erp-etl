@@ -2,11 +2,19 @@
 Fix: Create suppliers in the suppliers table and link products via supplier_id.
 The product form dropdown reads from the suppliers table + supplier_id FK.
 """
+import os
 from supabase import create_client, Client
 
-SUPABASE_URL = "https://xzdvtzdqjeyqxnkqprtf.supabase.co"
-SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh6ZHZ0emRxamV5cXhua3FwcnRmIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc2MDA2NDIzNSwiZXhwIjoyMDc1NjQwMjM1fQ.SJowIXSQY4n1TMQysRojCTZKZILJ5x8Mr2XAN7HBMBo"
-TENANT_ID = "5443b130-cc28-45af-a420-cd500b288890"
+def require_env(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise RuntimeError(f"Missing required environment variable: {name}")
+    return value
+
+
+SUPABASE_URL = require_env("SUPABASE_URL")
+SUPABASE_KEY = require_env("SUPABASE_SERVICE_ROLE_KEY")
+TENANT_ID = require_env("TENANT_ID")
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 

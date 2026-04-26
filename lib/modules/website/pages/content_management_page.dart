@@ -102,7 +102,7 @@ Usamos tu información para:
 Usamos cookies para mejorar tu experiencia de navegación.
 
 ## Contacto
-Para consultas sobre privacidad: contacto@vinabike.cl
+Para consultas sobre privacidad: contacto@example.com
 ''',
     ),
     ContentSection(
@@ -153,7 +153,7 @@ El producto debe estar:
 - Con comprobante de compra
 
 ## Proceso
-1. Contacta a ventas@vinabike.cl
+1. Contacta a ventas@example.com
 2. Envía fotos del producto
 3. Espera autorización
 4. Despacha el producto
@@ -189,7 +189,7 @@ No aceptamos devoluciones de:
 - Mercado Pago
 
 ## ¿Puedo modificar mi pedido?
-Sí, contacta inmediatamente a ventas@vinabike.cl
+Sí, contacta inmediatamente a ventas@example.com
 
 ## ¿Emiten boleta o factura?
 Sí, emitimos ambos documentos tributarios.
@@ -215,14 +215,14 @@ Sí, ofrecemos servicio técnico. Agenda tu hora.
 **Horario:** Lunes a Viernes 9:00 - 19:00, Sábados 10:00 - 14:00
 
 ## Canales de Contacto
-📧 **Email:** contacto@vinabike.cl  
+📧 **Email:** contacto@example.com  
 📱 **WhatsApp:** +56 9 1234 5678  
 ☎️ **Teléfono:** +56 2 2345 6789
 
 ## Redes Sociales
 🔵 **Facebook:** /vinabikechile  
-📸 **Instagram:** @vinabikecl  
-🐦 **Twitter:** @vinabike
+📸 **Instagram:** @tutienda  
+🐦 **Twitter:** @tutienda
 
 ## Horario de Atención
 Respondemos consultas de Lunes a Viernes, 9:00 a 18:00 hrs.

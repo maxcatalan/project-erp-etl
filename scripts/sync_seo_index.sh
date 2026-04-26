@@ -12,16 +12,32 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 INDEX_FILE="$PROJECT_ROOT/web/index.html"
 
-# Supabase configuration
-SUPABASE_URL="https://xzdvtzdqjeyqxnkqprtf.supabase.co"
-TENANT_ID="5443b130-cc28-45af-a420-cd500b288890"  # Viñabike production
+# Load local environment when present.
+if [[ -f "$PROJECT_ROOT/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$PROJECT_ROOT/.env"
+  set +a
+fi
+
+SUPABASE_URL="${SUPABASE_URL:-}"
+SUPABASE_ANON_KEY="${SUPABASE_ANON_KEY:-}"
+TENANT_ID="${SEO_TENANT_ID:-${TENANT_ID:-}}"
+STORE_URL="${STORE_URL:-https://example.com}"
+PUBLIC_STORE_PREFETCH_EDGE_URL="${PUBLIC_STORE_PREFETCH_EDGE_URL:-}"
+STORE_PREFETCH_HOSTS="${STORE_PREFETCH_HOSTS:-}"
+
+if [[ -z "$SUPABASE_URL" || -z "$SUPABASE_ANON_KEY" || -z "$TENANT_ID" ]]; then
+  echo "❌ Missing one of: SUPABASE_URL, SUPABASE_ANON_KEY, TENANT_ID/SEO_TENANT_ID"
+  exit 1
+fi
 
 echo "🔄 Syncing SEO settings from Supabase to index.html..."
 
 # Fetch SEO settings from Supabase
 SETTINGS=$(curl -s "${SUPABASE_URL}/rest/v1/website_settings?tenant_id=eq.${TENANT_ID}&select=key,value" \
-  -H "apikey: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh6ZHZ0emRxamV5cXhua3FwcnRmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjAwNjQyMzUsImV4cCI6MjA3NTY0MDIzNX0.q5OswWMx6C00dbSHlFSOKlv6BA6GKx36VtVSy8ohxAM" \
-  -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh6ZHZ0emRxamV5cXhua3FwcnRmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjAwNjQyMzUsImV4cCI6MjA3NTY0MDIzNX0.q5OswWMx6C00dbSHlFSOKlv6BA6GKx36VtVSy8ohxAM")
+  -H "apikey: ${SUPABASE_ANON_KEY}" \
+  -H "Authorization: Bearer ${SUPABASE_ANON_KEY}")
 
 # Parse settings using jq (with fallbacks)
 get_setting() {
@@ -32,15 +48,15 @@ get_setting() {
 }
 
 # Get SEO values with fallbacks to legacy keys
-BUSINESS_NAME=$(get_setting "seo_business_name" "$(get_setting "store_name" "Vinabike")")
-PHONE=$(get_setting "seo_phone" "$(get_setting "contact_phone" "+56998357797")")
-EMAIL=$(get_setting "seo_email" "$(get_setting "contact_email" "vinabikechile@gmail.com")")
-ADDRESS_STREET_RAW=$(get_setting "seo_address_street" "$(get_setting "contact_address" "Álvarez 32, Local 17")")
-ADDRESS_CITY=$(get_setting "seo_address_locality" "$(get_setting "seo_address_city" "Viña del Mar")")
+BUSINESS_NAME=$(get_setting "seo_business_name" "$(get_setting "store_name" "Mi Tienda")")
+PHONE=$(get_setting "seo_phone" "$(get_setting "contact_phone" "+56 9 0000 0000")")
+EMAIL=$(get_setting "seo_email" "$(get_setting "contact_email" "contacto@example.com")")
+ADDRESS_STREET_RAW=$(get_setting "seo_address_street" "$(get_setting "contact_address" "Dirección pendiente")")
+ADDRESS_CITY=$(get_setting "seo_address_locality" "$(get_setting "seo_address_city" "Ciudad")")
 ADDRESS_COUNTRY=$(get_setting "seo_address_country" "Chile")
-META_TITLE=$(get_setting "seo_meta_title" "$(get_setting "meta_title" "$BUSINESS_NAME - Tienda de Bicicletas")")
-META_DESCRIPTION=$(get_setting "seo_meta_description" "$(get_setting "meta_description" "Tu tienda especializada en ciclismo, repuestos y servicio técnico.")")
-CANONICAL_URL=$(get_setting "seo_canonical_url" "$(get_setting "store_url" "https://vinabike.cl")")
+META_TITLE=$(get_setting "seo_meta_title" "$(get_setting "meta_title" "$BUSINESS_NAME - Tienda")")
+META_DESCRIPTION=$(get_setting "seo_meta_description" "$(get_setting "meta_description" "Tienda de bicicletas, repuestos y servicio técnico.")")
+CANONICAL_URL=$(get_setting "seo_canonical_url" "$(get_setting "store_url" "$STORE_URL")")
 OG_IMAGE=$(get_setting "seo_og_image" "")
 REFUND_URL=$(get_setting "seo_refund_policy_url" "/politica-de-reembolso")
 TERMS_URL=$(get_setting "seo_terms_url" "/terminos-y-condiciones")
@@ -260,8 +276,7 @@ cat > "$INDEX_FILE" << HEREDOC
   <link rel="icon" type="image/png" href="favicon.png" />
   <link rel="manifest" href="manifest.json">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <link rel="preconnect" href="https://vinabike-edge-cache.vinabike.workers.dev" crossorigin>
-  <link rel="dns-prefetch" href="//vinabike-edge-cache.vinabike.workers.dev">
+  <!-- preconnect: add your own edge cache URL here if applicable -->
   <link rel="preload" href="flutter_bootstrap.js" as="script">
   <link rel="preload" href="main.dart.js" as="script">
   
@@ -355,15 +370,18 @@ cat > "$INDEX_FILE" << HEREDOC
   <script>
     (function () {
       try {
-        // Only prefetch for Vinabike domains (avoid leaking wrong-tenant data on future multi-tenant hosts)
+        // Only prefetch for explicitly allowed hosts.
         var host = (window.location.host || '').toLowerCase();
         if (host.startsWith('www.')) host = host.substring(4);
 
-        var isVinabikeHost = host === 'vinabike.cl' || host === 'vinabike-store.web.app';
-        if (!isVinabikeHost) return;
+        var allowedHosts = '$STORE_PREFETCH_HOSTS'
+          .split(',')
+          .map(function (value) { return value.trim().toLowerCase(); })
+          .filter(function (value) { return value.length > 0; });
+        var edgeUrl = '$PUBLIC_STORE_PREFETCH_EDGE_URL';
+        if (!edgeUrl || allowedHosts.indexOf(host) === -1) return;
 
         var tenantId = '$TENANT_ID';
-        var edgeUrl = 'https://vinabike-edge-cache.vinabike.workers.dev/cache/public-store-data';
 
         // Exposed as a Promise so Flutter can await it via WebDataBridge
         window.flutter_injected_preloaded_data = (async function () {

@@ -7,6 +7,7 @@ import '../providers/public_store_tenant_provider.dart';
 import '../services/public_inventory_service.dart';
 import '../widgets/full_page_loading.dart';
 import '../../shared/models/product.dart';
+import '../../shared/config/public_store_config.dart';
 import '../../shared/utils/chilean_utils.dart';
 import '../../shared/utils/seo_helper.dart';
 import 'package:vinabike_erp/modules/website/services/website_service.dart';
@@ -167,10 +168,11 @@ class _ProductDetailPageState extends State<ProductDetailPage>
     }
 
     final websiteService = context.read<WebsiteService>();
-    final storeName = websiteService.getSetting('store_name', 'Vinabike');
+    final storeName =
+        websiteService.getSetting('store_name', PublicStoreConfig.storeName);
     final storeUrl = websiteService.getSetting(
       'store_url',
-      'https://vinabike.cl',
+      PublicStoreConfig.baseUrl,
     );
 
     final normalizedStoreUrl = storeUrl.replaceAll(RegExp(r'/+$'), '');

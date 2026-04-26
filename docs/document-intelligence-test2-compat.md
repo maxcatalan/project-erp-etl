@@ -2,6 +2,10 @@
 
 Goal: let `Projecto ERP + ETL` host the same OCR/extraction config ideas from `Testing/Test-2/app`, but on Supabase.
 
+Non-goals:
+- no separate Test-2 Data Source module; the full ERP catalog is the data source
+- no alternate external OCR provider paths
+
 ## Table Map
 
 Test-2 `vendors`
@@ -61,3 +65,4 @@ Main app-side gaps now:
 - deepen Mapping Table until it feels even closer to Test-2 table UX
 - expose alias-level inline editing/history with less dialog friction
 - finish the rest of Test-2 matching details that depend on richer alias metadata
+- keep parity work inside the existing ERP source, not an external Data Source connector

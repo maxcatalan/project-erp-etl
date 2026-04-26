@@ -71,10 +71,12 @@ class DocumentExtractionEngine {
               final key = entry.key.trim().toLowerCase();
               if (key.isEmpty) continue;
               final matchType = entry.matchType.trim().toLowerCase();
-              final matches =
-                  matchType == 'contains' ? source.contains(key) : source == key;
+              final matches = matchType == 'contains'
+                  ? source.contains(key)
+                  : source == key;
               if (matches) {
-                return _coerceVariableValue(entry.value, variable.type, template);
+                return _coerceVariableValue(
+                    entry.value, variable.type, template);
               }
             }
             return '';
@@ -101,7 +103,7 @@ class DocumentExtractionEngine {
           }).toList(growable: false);
           break;
         case 'ai':
-          values = await _runAiVariableWithFallback(
+          values = await _resolveAiVariableValues(
             variable: variable,
             rows: next,
             template: template,
@@ -109,7 +111,8 @@ class DocumentExtractionEngine {
           );
           break;
         default:
-          values = next.map((row) => row[variable.name]).toList(growable: false);
+          values =
+              next.map((row) => row[variable.name]).toList(growable: false);
           break;
       }
 
@@ -119,6 +122,45 @@ class DocumentExtractionEngine {
     }
 
     return next;
+  }
+
+  Future<List<dynamic>> _resolveAiVariableValues({
+    required DocumentExtractionVariable variable,
+    required List<Map<String, dynamic>> rows,
+    required DocumentTemplateConfig template,
+    required DocumentAiVariableExtractor aiExtractor,
+  }) async {
+    final existing = rows.map((row) => row[variable.name]).toList();
+    if (existing.isNotEmpty &&
+        existing.every((value) => !_isEmptyValue(value))) {
+      return existing;
+    }
+
+    final missingIndexes = <int>[];
+    for (var index = 0; index < existing.length; index++) {
+      if (_isEmptyValue(existing[index])) missingIndexes.add(index);
+    }
+    if (missingIndexes.length == rows.length) {
+      return _runAiVariableWithFallback(
+        variable: variable,
+        rows: rows,
+        template: template,
+        aiExtractor: aiExtractor,
+      );
+    }
+
+    final missingRows = missingIndexes.map((index) => rows[index]).toList();
+    final extracted = await _runAiVariableWithFallback(
+      variable: variable,
+      rows: missingRows,
+      template: template,
+      aiExtractor: aiExtractor,
+    );
+    for (var index = 0; index < missingIndexes.length; index++) {
+      existing[missingIndexes[index]] =
+          index < extracted.length ? extracted[index] : '';
+    }
+    return existing;
   }
 
   Future<List<dynamic>> _runAiVariableWithFallback({
@@ -151,7 +193,8 @@ class DocumentExtractionEngine {
       if (!_isEmptyValue(current)) continue;
       fallbackValues ??= fallback.method == 'regex'
           ? rows
-              .map((row) => _evaluateRegexVariable(fallbackVariable, row, template))
+              .map((row) =>
+                  _evaluateRegexVariable(fallbackVariable, row, template))
               .toList(growable: false)
           : await aiExtractor(fallbackVariable, rows);
       primary[index] = fallbackValues[index];
@@ -214,6 +257,8 @@ class DocumentExtractionEngine {
   List<Map<String, dynamic>> buildOutputRows({
     required List<Map<String, dynamic>> rows,
     required DocumentTemplateConfig template,
+    List<Map<String, dynamic>> mappingRows = const <Map<String, dynamic>>[],
+    List<Map<String, dynamic>> variableRows = const <Map<String, dynamic>>[],
   }) {
     if (template.columnMappings.isEmpty) return rows;
 
@@ -228,12 +273,16 @@ class DocumentExtractionEngine {
     final thousandsSep = detected?.thousandsSep ?? template.thousandsSeparator;
     final decimalSep = detected?.decimalSep ?? template.decimalSeparator;
 
-    return rows.map((row) {
+    return rows.asMap().entries.map((entry) {
+      final index = entry.key;
+      final row = entry.value;
+      final mappingRow = index < mappingRows.length ? mappingRows[index] : row;
+      final vars = index < variableRows.length ? variableRows[index] : row;
       final output = <String, dynamic>{};
       final context = _FormulaContext(
         invoiceRow: row,
-        vars: row,
-        mappingRow: row,
+        vars: vars,
+        mappingRow: mappingRow,
       );
 
       for (final mapping in template.columnMappings) {
@@ -243,10 +292,10 @@ class DocumentExtractionEngine {
             value = row[mapping.invoiceColumn];
             break;
           case 'mapping':
-            value = row[mapping.mappingColumn];
+            value = mappingRow[mapping.mappingColumn];
             break;
           case 'variable':
-            value = _resolveVariableValue(row, mapping.variableName);
+            value = _resolveVariableValue(vars, mapping.variableName);
             break;
           case 'formula':
             value = _evaluateFormula(
@@ -290,8 +339,7 @@ class DocumentExtractionEngine {
     var commaDecimal = 0;
 
     for (final raw in samples) {
-      final sanitized =
-          raw.trim().replaceAll(RegExp(r'[^0-9\.,]'), '');
+      final sanitized = raw.trim().replaceAll(RegExp(r'[^0-9\.,]'), '');
       if (sanitized.isEmpty) continue;
 
       final hasDot = sanitized.contains('.');
@@ -457,15 +505,14 @@ class DocumentExtractionEngine {
     final trimmed = formula.trim();
     if (trimmed.isEmpty) return '';
 
-    final appendMatch = RegExp(r'^append\((.+)\)$', dotAll: true)
-        .firstMatch(trimmed);
+    final appendMatch =
+        RegExp(r'^append\((.+)\)$', dotAll: true).firstMatch(trimmed);
     if (appendMatch != null) {
       return _evaluateAppend(appendMatch.group(1) ?? '', context);
     }
 
-    final expression =
-        trimmed.replaceAllMapped(RegExp(r'\{(invoice|var|mapping)\.([^}]+)\}'),
-            (match) {
+    final expression = trimmed.replaceAllMapped(
+        RegExp(r'\{(invoice|var|mapping)\.([^}]+)\}'), (match) {
       final namespace = match.group(1) ?? '';
       final key = match.group(2) ?? '';
       dynamic raw = '';
@@ -620,8 +667,7 @@ class _MathParser {
   double _parseNumber() {
     _skipWhitespace();
     final start = _pos;
-    while (_pos < input.length &&
-        RegExp(r'[0-9.]').hasMatch(input[_pos])) {
+    while (_pos < input.length && RegExp(r'[0-9.]').hasMatch(input[_pos])) {
       _pos++;
     }
     if (start == _pos) throw const FormatException('Expected number');

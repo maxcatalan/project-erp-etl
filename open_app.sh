@@ -1,15 +1,26 @@
 #!/bin/bash
 # Quick script to open the built macOS app location
 
-echo "Opening vinabike_erp.app location in Finder..."
-open /Users/Claudio/Dev/bikeshop-erp/build/macos/Build/Products/Release
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+APP_DIR="$SCRIPT_DIR/build/macos/Build/Products/Release"
+
+if [[ ! -d "$APP_DIR" ]]; then
+  echo "❌ Build output not found: $APP_DIR"
+  exit 1
+fi
+
+APP_PATH="$(find "$APP_DIR" -maxdepth 1 -name '*.app' | head -n 1)"
+
+echo "Opening build output in Finder..."
+open "$APP_DIR"
 
 echo ""
 echo "✅ Finder opened!"
 echo ""
-echo "The app is located at:"
-echo "  build/macos/Build/Products/Release/vinabike_erp.app"
-echo ""
-echo "To install it permanently:"
-echo "  1. Drag vinabike_erp.app to your Applications folder"
-echo "  2. Or run: cp -r build/macos/Build/Products/Release/vinabike_erp.app /Applications/"
+if [[ -n "$APP_PATH" ]]; then
+  echo "Detected app bundle:"
+  echo "  $APP_PATH"
+else
+  echo "No .app bundle found yet inside:"
+  echo "  $APP_DIR"
+fi

@@ -1,27 +1,38 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../shared/config/supabase_config.dart';
 import 'seed_bikes_and_wheels.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  
+
+  const seedEmail = String.fromEnvironment('SUPABASE_SEED_EMAIL');
+  const seedPassword = String.fromEnvironment('SUPABASE_SEED_PASSWORD');
+
+  if (seedEmail.isEmpty || seedPassword.isEmpty) {
+    print('❌ Missing SUPABASE_SEED_EMAIL or SUPABASE_SEED_PASSWORD.');
+    print(
+        'Run this script with --dart-define=SUPABASE_SEED_EMAIL=... --dart-define=SUPABASE_SEED_PASSWORD=...');
+    return;
+  }
+
   // Initialize Supabase
   await Supabase.initialize(
-    url: 'https://xzdvtzdqjeyqxnkqprtf.supabase.co',
-    anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh6ZHZ0emRxamV5cXhua3FwcnRmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3MjcyODY1NDksImV4cCI6MjA0Mjg2MjU0OX0.z1fZMoSzPL8Dt03d7i-xC4JFBxgIvXXBrYzpH9M3afo',
+    url: SupabaseConfig.url,
+    anonKey: SupabaseConfig.anonKey,
   );
-  
-  print('🔐 Logging in as vinabikechile@gmail.com...');
-  
+
+  print('🔐 Logging in with supplied seed account...');
+
   // Sign in
   await Supabase.instance.client.auth.signInWithPassword(
-    email: 'vinabikechile@gmail.com',
-    password: '000000',
+    email: seedEmail,
+    password: seedPassword,
   );
-  
+
   print('✅ Logged in successfully');
   print('');
-  
+
   // Run seed
   try {
     await seedBikesAndWheels();

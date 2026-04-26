@@ -56,6 +56,9 @@ class Product {
   final bool isGoogleMerchant;
   final PurchaseTreatment purchaseTreatment;
   final ProductType productType;
+  final List<ProductVendorAlias> vendorNames;
+  final List<ProductTaxRule> impuestosAdicionales;
+  final List<ProductOtherCost> otrosCostos;
   // Set-related fields
   final bool isSet;
   final String? setType;
@@ -120,6 +123,9 @@ class Product {
     this.isGoogleMerchant = false,
     this.purchaseTreatment = PurchaseTreatment.inventory,
     this.productType = ProductType.product,
+    this.vendorNames = const [],
+    this.impuestosAdicionales = const [],
+    this.otrosCostos = const [],
     this.isSet = false,
     this.setType,
     this.parentSetId,
@@ -213,6 +219,14 @@ class Product {
         trackStock: json['track_stock'] as bool?,
       ),
       productType: _parseProductType(json['product_type']),
+      vendorNames: ProductVendorAlias.listFromJson(
+        json['vendor_names'],
+        legacyTaxes: ProductTaxRule.listFromJson(json['impuestos_adicionales']),
+        legacyCosts: ProductOtherCost.listFromJson(json['otros_costos']),
+      ),
+      impuestosAdicionales:
+          ProductTaxRule.listFromJson(json['impuestos_adicionales']),
+      otrosCostos: ProductOtherCost.listFromJson(json['otros_costos']),
       isSet: json['is_set'] ?? false,
       setType: json['set_type'],
       parentSetId: json['parent_set_id']?.toString(),
@@ -298,6 +312,10 @@ class Product {
       'show_on_website': isPublished,
       'purchase_treatment': purchaseTreatment.dbValue,
       'product_type': productType.name,
+      'vendor_names': vendorNames.map((alias) => alias.toJson()).toList(),
+      'impuestos_adicionales':
+          impuestosAdicionales.map((tax) => tax.toJson()).toList(),
+      'otros_costos': otrosCostos.map((cost) => cost.toJson()).toList(),
       'is_service': isService, // Computed from product_type for DB triggers
       'track_stock': tracksInventory, // Services don't track stock
       // Set-related fields
@@ -381,6 +399,9 @@ class Product {
     bool? isGoogleMerchant,
     PurchaseTreatment? purchaseTreatment,
     ProductType? productType,
+    List<ProductVendorAlias>? vendorNames,
+    List<ProductTaxRule>? impuestosAdicionales,
+    List<ProductOtherCost>? otrosCostos,
     bool? isSet,
     String? setType,
     String? parentSetId,
@@ -450,6 +471,9 @@ class Product {
       isGoogleMerchant: isGoogleMerchant ?? this.isGoogleMerchant,
       purchaseTreatment: purchaseTreatment ?? this.purchaseTreatment,
       productType: productType ?? this.productType,
+      vendorNames: vendorNames ?? this.vendorNames,
+      impuestosAdicionales: impuestosAdicionales ?? this.impuestosAdicionales,
+      otrosCostos: otrosCostos ?? this.otrosCostos,
       isSet: isSet ?? this.isSet,
       setType: setType ?? this.setType,
       parentSetId: parentSetId ?? this.parentSetId,
@@ -471,6 +495,263 @@ class Product {
   double get marginPercentage => cost > 0 ? (marginAmount / cost) * 100 : 0;
 
   double get inventoryValue => cost * inventoryQty;
+}
+
+class ProductVendorAlias {
+  const ProductVendorAlias({
+    required this.name,
+    this.supplier = '',
+    this.method = '',
+    this.impuestosAdicionales = const [],
+    this.packSizes = const [],
+  });
+
+  final String name;
+  final String supplier;
+  final String method;
+  final List<ProductTaxRule> impuestosAdicionales;
+  final List<ProductPackSize> packSizes;
+
+  static List<ProductVendorAlias> listFromJson(
+    dynamic value, {
+    List<ProductTaxRule> legacyTaxes = const [],
+    List<ProductOtherCost> legacyCosts = const [],
+  }) {
+    if (value is! List) return const [];
+    return value
+        .asMap()
+        .entries
+        .map((entry) => ProductVendorAlias.fromJson(
+              entry.value,
+              legacyTaxes: entry.key == 0 ? legacyTaxes : const [],
+              legacyCosts: entry.key == 0 ? legacyCosts : const [],
+            ))
+        .where((alias) => alias.name.trim().isNotEmpty)
+        .toList(growable: false);
+  }
+
+  factory ProductVendorAlias.fromJson(
+    dynamic value, {
+    List<ProductTaxRule> legacyTaxes = const [],
+    List<ProductOtherCost> legacyCosts = const [],
+  }) {
+    if (value is String) {
+      return ProductVendorAlias(
+        name: value.trim(),
+        impuestosAdicionales: legacyTaxes,
+        packSizes: ProductPackSize.ensureDefault(null, legacyCosts),
+      );
+    }
+    if (value is! Map) {
+      return ProductVendorAlias(
+        name: '',
+        impuestosAdicionales: legacyTaxes,
+        packSizes: ProductPackSize.ensureDefault(null, legacyCosts),
+      );
+    }
+    final json = Map<String, dynamic>.from(value);
+    final rawPackSizes = json['packSizes'] ?? json['pack_sizes'];
+    final legacyPackSize = json['packSize'] ?? json['pack_size'];
+    return ProductVendorAlias(
+      name: (json['name'] ?? '').toString().trim(),
+      supplier: (json['supplier'] ?? json['supplier_name'] ?? '').toString(),
+      method: (json['method'] ?? '').toString(),
+      impuestosAdicionales: ProductTaxRule.listFromJson(
+        json['impuestosAdicionales'] ?? json['impuestos_adicionales'],
+        fallback: legacyTaxes,
+      ),
+      packSizes: ProductPackSize.ensureDefault(
+        rawPackSizes ??
+            (legacyPackSize == null
+                ? null
+                : [
+                    {
+                      'unitType': '',
+                      'quantity': legacyPackSize,
+                      'otrosCostos':
+                          json['otrosCostos'] ?? json['otros_costos'],
+                    }
+                  ]),
+        legacyCosts,
+      ),
+    );
+  }
+
+  ProductVendorAlias normalized() {
+    final normalizedPackSizes = ProductPackSize.ensureDefault(
+      packSizes.map((packSize) => packSize.toJson()).toList(),
+      const [],
+    );
+    return ProductVendorAlias(
+      name: name.trim(),
+      supplier: supplier.trim(),
+      method: method.trim(),
+      impuestosAdicionales: ProductTaxRule.unique(impuestosAdicionales),
+      packSizes: normalizedPackSizes,
+    );
+  }
+
+  ProductVendorAlias copyWith({
+    String? name,
+    String? supplier,
+    String? method,
+    List<ProductTaxRule>? impuestosAdicionales,
+    List<ProductPackSize>? packSizes,
+  }) {
+    return ProductVendorAlias(
+      name: name ?? this.name,
+      supplier: supplier ?? this.supplier,
+      method: method ?? this.method,
+      impuestosAdicionales: impuestosAdicionales ?? this.impuestosAdicionales,
+      packSizes: packSizes ?? this.packSizes,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'name': name.trim(),
+      'supplier': supplier.trim(),
+      'method': method.trim(),
+      'impuestosAdicionales': ProductTaxRule.unique(impuestosAdicionales)
+          .map((tax) => tax.toJson())
+          .toList(),
+      'packSizes': ProductPackSize.ensureDefault(
+        packSizes.map((packSize) => packSize.toJson()).toList(),
+        const [],
+      ).map((packSize) => packSize.toJson()).toList(),
+    };
+  }
+}
+
+class ProductPackSize {
+  const ProductPackSize({
+    this.unitType = '',
+    this.quantity,
+    this.otrosCostos = const [],
+  });
+
+  final String unitType;
+  final double? quantity;
+  final List<ProductOtherCost> otrosCostos;
+
+  static List<ProductPackSize> ensureDefault(
+    dynamic value,
+    List<ProductOtherCost> legacyCosts,
+  ) {
+    final entries = value is List
+        ? value.map(ProductPackSize.fromJson).toList(growable: true)
+        : <ProductPackSize>[];
+    if (entries.isEmpty) {
+      return [ProductPackSize(otrosCostos: legacyCosts)];
+    }
+    final first = entries.first;
+    if (first.unitType.trim().isEmpty) {
+      entries[0] = first.copyWith(unitType: '', otrosCostos: first.otrosCostos);
+      return entries;
+    }
+    return [ProductPackSize(otrosCostos: legacyCosts), ...entries];
+  }
+
+  factory ProductPackSize.fromJson(dynamic value) {
+    if (value is! Map) return const ProductPackSize();
+    final json = Map<String, dynamic>.from(value);
+    return ProductPackSize(
+      unitType: (json['unitType'] ?? json['unit_type'] ?? '').toString(),
+      quantity: _positiveDoubleOrNull(json['quantity']),
+      otrosCostos: ProductOtherCost.listFromJson(
+        json['otrosCostos'] ?? json['otros_costos'],
+      ),
+    );
+  }
+
+  ProductPackSize copyWith({
+    String? unitType,
+    double? quantity,
+    bool clearQuantity = false,
+    List<ProductOtherCost>? otrosCostos,
+  }) {
+    return ProductPackSize(
+      unitType: unitType ?? this.unitType,
+      quantity: clearQuantity ? null : (quantity ?? this.quantity),
+      otrosCostos: otrosCostos ?? this.otrosCostos,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'unitType': unitType.trim(),
+      'quantity': quantity,
+      'otrosCostos': otrosCostos.map((cost) => cost.toJson()).toList(),
+    };
+  }
+}
+
+class ProductTaxRule {
+  const ProductTaxRule({required this.tipoImp});
+
+  final int tipoImp;
+
+  static List<ProductTaxRule> listFromJson(
+    dynamic value, {
+    List<ProductTaxRule> fallback = const [],
+  }) {
+    if (value is! List) return fallback;
+    return unique(
+        value.map(ProductTaxRule.fromJson).whereType<ProductTaxRule>());
+  }
+
+  static List<ProductTaxRule> unique(Iterable<ProductTaxRule> entries) {
+    final seen = <int>{};
+    final result = <ProductTaxRule>[];
+    for (final entry in entries) {
+      if (seen.add(entry.tipoImp)) result.add(entry);
+    }
+    return result;
+  }
+
+  static ProductTaxRule? fromJson(dynamic value) {
+    final raw = value is Map ? value['tipoImp'] ?? value['tipo_imp'] : value;
+    final parsed =
+        raw is num ? raw.toInt() : int.tryParse(raw?.toString() ?? '');
+    return parsed == null ? null : ProductTaxRule(tipoImp: parsed);
+  }
+
+  Map<String, dynamic> toJson() => {'tipoImp': tipoImp};
+}
+
+class ProductOtherCost {
+  const ProductOtherCost({required this.name, required this.rate});
+
+  final String name;
+  final double rate;
+
+  static List<ProductOtherCost> listFromJson(dynamic value) {
+    if (value is! List) return const [];
+    return value
+        .map(ProductOtherCost.fromJson)
+        .whereType<ProductOtherCost>()
+        .toList(growable: false);
+  }
+
+  static ProductOtherCost? fromJson(dynamic value) {
+    if (value is! Map) return null;
+    final json = Map<String, dynamic>.from(value);
+    final name = (json['name'] ?? '').toString().trim();
+    if (name.isEmpty) return null;
+    final rate = (json['rate'] is num)
+        ? (json['rate'] as num).toDouble()
+        : double.tryParse((json['rate'] ?? '0').toString()) ?? 0;
+    return ProductOtherCost(name: name, rate: rate);
+  }
+
+  Map<String, dynamic> toJson() => {'name': name.trim(), 'rate': rate};
+}
+
+double? _positiveDoubleOrNull(dynamic value) {
+  if (value == null || value == '') return null;
+  final parsed =
+      value is num ? value.toDouble() : double.tryParse(value.toString());
+  return parsed != null && parsed > 0 ? parsed : null;
 }
 
 enum ProductCategory {

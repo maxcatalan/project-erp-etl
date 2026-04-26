@@ -603,7 +603,7 @@ class NotificationService {
       importance: Importance.max,
       priority: Priority.high,
       styleInformation: styleInfo,
-      groupKey: 'com.vinabike.chat', // Group key for stacking
+      groupKey: const String.fromEnvironment('APP_BUNDLE_ID', defaultValue: 'com.yourcompany.erp') + '.chat',
       tag:
           conversationId, // Same tag = replaces previous notification for this conversation
       setAsGroupSummary: false, // Individual conversation

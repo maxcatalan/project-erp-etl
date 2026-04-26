@@ -191,7 +191,7 @@ def main():
                     raise e
             
             # Build URL and update product
-            public_url = f"https://xzdvtzdqjeyqxnkqprtf.supabase.co/storage/v1/object/public/{BUCKET_NAME}/{storage_path}"
+            public_url = f"{supabase.url.rstrip('/')}/storage/v1/object/public/{BUCKET_NAME}/{storage_path}"
             
             supabase.client.table('products') \
                 .update({'image_url': public_url}) \

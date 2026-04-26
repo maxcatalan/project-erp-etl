@@ -28,6 +28,8 @@ import '../../modules/website/widgets/website_link_value_editor.dart';
 import '../../modules/website/theme/website_theme_builder.dart';
 import '../../modules/website/widgets/deferred_website_editor_panel.dart';
 import '../../modules/website/models/website_page_models.dart';
+import '../../shared/config/public_store_config.dart';
+import '../../shared/config/supabase_config.dart';
 import '../../shared/routes/erp_routes_barrel.dart' deferred as erp
     show
         AnalyticsDashboardPage,
@@ -2441,9 +2443,6 @@ class _PublicStoreLayoutState extends State<PublicStoreLayout> {
   }
 
   String? _resolveGoogleMerchantFeedUrl(WebsiteService websiteService) {
-    const supabaseFunctionsBaseUrl =
-        'https://xzdvtzdqjeyqxnkqprtf.supabase.co/functions/v1';
-
     final tenantProvider = context.read<PublicStoreTenantProvider>();
     final subdomain = (tenantProvider.subdomain ?? '').trim();
 
@@ -2452,10 +2451,10 @@ class _PublicStoreLayoutState extends State<PublicStoreLayout> {
     final host = publicUrl == null ? '' : (Uri.tryParse(publicUrl)?.host ?? '');
 
     if (host.isNotEmpty) {
-      return '$supabaseFunctionsBaseUrl/google-merchant-feed?domain=$host';
+      return '${SupabaseConfig.functionUrl('google-merchant-feed')}?domain=$host';
     }
     if (subdomain.isNotEmpty) {
-      return '$supabaseFunctionsBaseUrl/google-merchant-feed?tenant=$subdomain';
+      return '${SupabaseConfig.functionUrl('google-merchant-feed')}?tenant=$subdomain';
     }
     return null;
   }
@@ -2496,7 +2495,7 @@ class _PublicStoreLayoutState extends State<PublicStoreLayout> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Subdominio actual: ${subdomain.isEmpty ? "—" : "$subdomain.bikeshop-erp.app"}',
+                'Subdominio actual: ${subdomain.isEmpty ? "—" : "$subdomain.${PublicStoreConfig.primaryDomain}"}',
               ),
               const SizedBox(height: 12),
               TextField(
@@ -2511,7 +2510,7 @@ class _PublicStoreLayoutState extends State<PublicStoreLayout> {
               ),
               const SizedBox(height: 12),
               const Text(
-                'DNS (resumen):\n- CNAME: www -> tu-subdominio.bikeshop-erp.app\n- O A/ALIAS según tu proveedor',
+                'DNS (resumen):\n- CNAME: www -> tu-subdominio.${PublicStoreConfig.primaryDomain}\n- O A/ALIAS según tu proveedor',
               ),
             ],
           ),
@@ -2888,10 +2887,7 @@ class _PublicStoreLayoutState extends State<PublicStoreLayout> {
   bool _isPublicStoreDomain() {
     if (!kIsWeb) return false;
     final host = Uri.base.host.toLowerCase();
-    return host == 'vinabike-store.web.app' ||
-        host == 'vinabike-store.firebaseapp.com' ||
-        host == 'vinabike.cl' ||
-        host == 'www.vinabike.cl';
+    return PublicStoreConfig.isPublicStoreHost(host);
   }
 
   /// Converts legacy in-app routes under `/tienda` to clean public-store routes.
@@ -4512,35 +4508,43 @@ class _PublicStoreLayoutState extends State<PublicStoreLayout> {
                                   ),
                         ),
                         const SizedBox(height: 16),
-                        const Row(
+                        Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             _PaymentBadge(
                               name: 'MercadoPago',
-                              imageUrl:
-                                  'https://xzdvtzdqjeyqxnkqprtf.supabase.co/storage/v1/object/public/vinabike-assets/payment-icons/mercadopago.svg',
+                              imageUrl: SupabaseConfig.storagePublicObjectUrl(
+                                'vinabike-assets',
+                                'payment-icons/mercadopago.svg',
+                              ),
                               isSvg: true,
                             ),
-                            SizedBox(width: 12),
+                            const SizedBox(width: 12),
                             _PaymentBadge(
                               name: 'Visa',
-                              imageUrl:
-                                  'https://xzdvtzdqjeyqxnkqprtf.supabase.co/storage/v1/object/public/vinabike-assets/payment-icons/visa.svg',
+                              imageUrl: SupabaseConfig.storagePublicObjectUrl(
+                                'vinabike-assets',
+                                'payment-icons/visa.svg',
+                              ),
                               isSvg: true,
                             ),
-                            SizedBox(width: 12),
+                            const SizedBox(width: 12),
                             _PaymentBadge(
                               name: 'Mastercard',
-                              imageUrl:
-                                  'https://xzdvtzdqjeyqxnkqprtf.supabase.co/storage/v1/object/public/vinabike-assets/payment-icons/mastercard.svg',
+                              imageUrl: SupabaseConfig.storagePublicObjectUrl(
+                                'vinabike-assets',
+                                'payment-icons/mastercard.svg',
+                              ),
                               isSvg: true,
                             ),
-                            SizedBox(width: 12),
+                            const SizedBox(width: 12),
                             _PaymentBadge(
                               name: 'Redcompra',
-                              imageUrl:
-                                  'https://xzdvtzdqjeyqxnkqprtf.supabase.co/storage/v1/object/public/vinabike-assets/payment-icons/redcompra.png',
+                              imageUrl: SupabaseConfig.storagePublicObjectUrl(
+                                'vinabike-assets',
+                                'payment-icons/redcompra.png',
+                              ),
                               isSvg: false,
                             ),
                           ],

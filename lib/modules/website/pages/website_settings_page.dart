@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
+import '../../../shared/config/public_store_config.dart';
 import '../../../shared/widgets/branded_loading.dart';
 import '../../../shared/widgets/main_layout.dart';
 import '../services/website_service.dart';
@@ -133,7 +134,10 @@ class _WebsiteSettingsPageState extends State<WebsiteSettingsPage> {
           _storeNameController.text =
               service.getSetting('store_name', tenantName);
           _storeUrlController.text =
-              service.getSetting('store_url', 'https://$tenantSubdomain.bikeshop-erp.app');
+              service.getSetting(
+                'store_url',
+                PublicStoreConfig.subdomainUrl(tenantSubdomain),
+              );
           _storeDescriptionController.text = service.getSetting(
               'store_description',
               'Tienda de bicicletas y accesorios');

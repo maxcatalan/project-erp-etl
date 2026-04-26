@@ -220,13 +220,13 @@ Future<void> downloadOrderPdf(OnlineOrder order) async {
             // Footer
             pw.Center(
               child: pw.Text(
-                'Gracias por tu compra en Viñabike',
+                'Gracias por tu compra',
                 style: const pw.TextStyle(fontSize: 12, color: PdfColors.grey600),
               ),
             ),
             pw.Center(
               child: pw.Text(
-                'vinabike.cl | +56 9 9835 7797',
+                'Actualiza este PDF con los datos reales de tu tienda',
                 style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey500),
               ),
             ),

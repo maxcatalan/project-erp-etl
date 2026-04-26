@@ -282,17 +282,17 @@ class _AdvancedVisualEditorPageState extends State<AdvancedVisualEditorPage> {
     setState(() {
       _heroTitleController.text = 'SERVICIOS Y PRODUCTOS DE BICICLETA';
       _heroSubtitleController.text =
-          'TODO LO QUE NECESITAS PARA TU BICICLETA EN VIÑA DEL MAR';
+          'TODO LO QUE NECESITAS PARA TU BICICLETA';
       _heroCTATextController.text = 'VER PRODUCTOS';
       _contactPhoneController.text = '+56 9 XXXX XXXX';
-      _contactEmailController.text = 'info@vinabike.cl';
+      _contactEmailController.text = 'info@example.com';
       _contactAddressController.text =
-          'Álvarez 32, Local 17\nViña del Mar, Chile';
+          'Dirección pendiente\nCiudad, Chile';
       _contactWhatsappController.text = '+56912345678';
-      _contactInstagramController.text = '@vinabike';
-      _contactFacebookController.text = 'VinabikeCL';
+      _contactInstagramController.text = '@tutienda';
+      _contactFacebookController.text = 'TuTienda';
       _aboutContentController.text =
-          'Somos una tienda especializada en bicicletas y accesorios con más de 10 años de experiencia en Viña del Mar.';
+          'Somos una tienda especializada en bicicletas y accesorios.';
 
       // Initialize services
       _services.addAll([

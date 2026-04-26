@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../../shared/config/supabase_config.dart';
 import '../../../shared/widgets/main_layout.dart';
 import '../../../shared/utils/web_url.dart';
 import '../providers/mail_account_manager.dart';
@@ -66,8 +67,7 @@ class _MailInboxPageState extends State<MailInboxPage> {
       await _manager.exchangeCodeForTokens(
         'zoho',
         code: zohoCode,
-        redirectUri:
-            'https://xzdvtzdqjeyqxnkqprtf.supabase.co/functions/v1/zoho-oauth',
+        redirectUri: SupabaseConfig.oauthRedirectUri('zoho'),
       );
       _cleanUrl();
       debugPrint('🔐 [Mail] Zoho token exchange complete');
@@ -82,8 +82,7 @@ class _MailInboxPageState extends State<MailInboxPage> {
       await _manager.exchangeCodeForTokens(
         'gmail',
         code: gmailCode,
-        redirectUri:
-            'https://xzdvtzdqjeyqxnkqprtf.supabase.co/functions/v1/gmail-oauth',
+        redirectUri: SupabaseConfig.oauthRedirectUri('gmail'),
       );
       _cleanUrl();
       debugPrint('🔐 [Mail] Gmail token exchange complete');
@@ -95,9 +94,7 @@ class _MailInboxPageState extends State<MailInboxPage> {
   }
 
   void _connectProvider(String providerId) async {
-    final redirectUri = providerId == 'zoho'
-        ? 'https://xzdvtzdqjeyqxnkqprtf.supabase.co/functions/v1/zoho-oauth'
-        : 'https://xzdvtzdqjeyqxnkqprtf.supabase.co/functions/v1/gmail-oauth';
+    final redirectUri = SupabaseConfig.oauthRedirectUri(providerId);
 
     // On mobile, pass state=mobile so edge function redirects to deep link
     const state = kIsWeb ? null : 'mobile';

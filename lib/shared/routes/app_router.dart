@@ -31,6 +31,15 @@ import 'erp_routes_barrel.dart' deferred as erp
         CustomerFormPage,
         CustomerListPage,
         DashboardScreen,
+        DocumentIntelligencePage,
+        DocumentIntelligenceErpConfigPage,
+        DocumentIntelligenceExtractionConfigPage,
+        DocumentIntelligenceHubPage,
+        DocumentIntelligenceLineageListPage,
+        DocumentIntelligenceMatchingPage,
+        DocumentIntelligenceMappingTablePage,
+        DocumentIntelligenceVendorPage,
+        DocumentLineagePage,
         EmployeeChatPage,
         EmployeeDetailPage,
         EmployeeListPage,
@@ -83,6 +92,7 @@ import 'erp_routes_barrel.dart' deferred as erp
         PurchasePaymentFormPage,
         PurchasePaymentsListPage,
         RemoteScannerPage,
+        ReplenishmentPage,
         ResetPasswordScreen,
         SalesByCustomerPage,
         SalesByProductDetailPage,
@@ -1728,6 +1738,15 @@ class AppRouter {
             () => erp.StockMovementsPage(),
           ),
         ),
+        GoRoute(
+          path: '/inventory/replenishment',
+          pageBuilder: (context, state) => _buildDeferredPageWithNoTransition(
+            context,
+            state,
+            erp.loadLibrary(),
+            () => erp.ReplenishmentPage(),
+          ),
+        ),
 
         // Sales Module
         GoRoute(
@@ -1963,6 +1982,111 @@ class AppRouter {
             erp.loadLibrary(),
             () => erp.SmartPurchaseListPage(),
           ),
+        ),
+        GoRoute(
+          path: '/document-intelligence',
+          pageBuilder: (context, state) => _buildDeferredPageWithNoTransition(
+            context,
+            state,
+            erp.loadLibrary(),
+            () => erp.DocumentIntelligenceHubPage(),
+          ),
+        ),
+        GoRoute(
+          path: '/document-intelligence/erp',
+          pageBuilder: (context, state) => _buildDeferredPageWithNoTransition(
+            context,
+            state,
+            erp.loadLibrary(),
+            () => erp.DocumentIntelligenceErpConfigPage(),
+          ),
+        ),
+        GoRoute(
+          path: '/document-intelligence/vendor',
+          pageBuilder: (context, state) => _buildDeferredPageWithNoTransition(
+            context,
+            state,
+            erp.loadLibrary(),
+            () => erp.DocumentIntelligenceVendorPage(),
+          ),
+        ),
+        GoRoute(
+          path: '/document-intelligence/extraction-config',
+          pageBuilder: (context, state) => _buildDeferredPageWithNoTransition(
+            context,
+            state,
+            erp.loadLibrary(),
+            () => erp.DocumentIntelligenceExtractionConfigPage(),
+          ),
+        ),
+        GoRoute(
+          path: '/document-intelligence/read-transform',
+          pageBuilder: (context, state) => _buildDeferredPageWithNoTransition(
+            context,
+            state,
+            erp.loadLibrary(),
+            () => erp.DocumentIntelligencePage(),
+          ),
+        ),
+        GoRoute(
+          path: '/document-intelligence/mapping-table',
+          pageBuilder: (context, state) => _buildDeferredPageWithNoTransition(
+            context,
+            state,
+            erp.loadLibrary(),
+            () => erp.DocumentIntelligenceMappingTablePage(),
+          ),
+        ),
+        GoRoute(
+          path: '/document-intelligence/matching',
+          pageBuilder: (context, state) => _buildDeferredPageWithNoTransition(
+            context,
+            state,
+            erp.loadLibrary(),
+            () => erp.DocumentIntelligenceMatchingPage(),
+          ),
+        ),
+        GoRoute(
+          path: '/document-intelligence/lineage',
+          pageBuilder: (context, state) => _buildDeferredPageWithNoTransition(
+            context,
+            state,
+            erp.loadLibrary(),
+            () => erp.DocumentIntelligenceLineageListPage(),
+          ),
+        ),
+        GoRoute(
+          path: '/document-intelligence/lineage/:id',
+          pageBuilder: (context, state) {
+            final id = state.pathParameters['id']!;
+            return _buildDeferredPageWithNoTransition(
+              context,
+              state,
+              erp.loadLibrary(),
+              () => erp.DocumentLineagePage(ingestionId: id),
+            );
+          },
+        ),
+        GoRoute(
+          path: '/purchases/dte-ocr',
+          pageBuilder: (context, state) => _buildDeferredPageWithNoTransition(
+            context,
+            state,
+            erp.loadLibrary(),
+            () => erp.DocumentIntelligenceHubPage(),
+          ),
+        ),
+        GoRoute(
+          path: '/purchases/dte-ocr/lineage/:id',
+          pageBuilder: (context, state) {
+            final id = state.pathParameters['id']!;
+            return _buildDeferredPageWithNoTransition(
+              context,
+              state,
+              erp.loadLibrary(),
+              () => erp.DocumentLineagePage(ingestionId: id),
+            );
+          },
         ),
         // Dynamic route for viewing/editing invoices
         GoRoute(

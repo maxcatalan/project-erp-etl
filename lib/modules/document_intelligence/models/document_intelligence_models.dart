@@ -19,6 +19,18 @@ enum SupplierDocumentMethod {
   xml,
 }
 
+class DocumentIntelligenceReadinessCheck {
+  const DocumentIntelligenceReadinessCheck({
+    required this.label,
+    required this.ok,
+    required this.detail,
+  });
+
+  final String label;
+  final bool ok;
+  final String detail;
+}
+
 class DocumentIngestion {
   const DocumentIngestion({
     required this.id,
@@ -275,7 +287,8 @@ class DocumentIntelligenceVendorProfile {
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
-  factory DocumentIntelligenceVendorProfile.fromJson(Map<String, dynamic> json) {
+  factory DocumentIntelligenceVendorProfile.fromJson(
+      Map<String, dynamic> json) {
     final rawMethods = json['methods'];
     return DocumentIntelligenceVendorProfile(
       id: json['id']?.toString() ?? '',
@@ -638,8 +651,8 @@ class DocumentValueMapRule {
     return DocumentValueMapRule(
       key: (json['key'] ?? '').toString(),
       value: (json['value'] ?? '').toString(),
-      matchType: (json['matchType'] ?? json['match_type'] ?? 'exact')
-          .toString(),
+      matchType:
+          (json['matchType'] ?? json['match_type'] ?? 'exact').toString(),
     );
   }
 
@@ -695,8 +708,9 @@ class DocumentExtractionVariable {
           (json['method'] ?? json['category'] ?? 'custom_numeric').toString(),
       type: (json['type'] ?? 'text').toString(),
       active: json['active'] as bool? ?? true,
-      numericValue:
-          json['numericValue'] as num? ?? json['numeric_value'] as num?,
+      numericValue: _parseNumericValue(
+        json['numericValue'] ?? json['numeric_value'],
+      ),
       sourceColumn: (json['sourceColumn'] ?? json['source_column'])?.toString(),
       regexPattern: (json['regexPattern'] ?? json['regex_pattern'])?.toString(),
       prompt: json['prompt']?.toString(),
@@ -740,6 +754,14 @@ class DocumentExtractionVariable {
         'fallback': fallback?.toJsonOrNull(),
         'valueMap': valueMap.map((rule) => rule.toJson()).toList(),
       };
+
+  static num? _parseNumericValue(dynamic value) {
+    if (value == null) return null;
+    if (value is num) return value;
+    final text = value.toString().trim().replaceAll(',', '.');
+    if (text.isEmpty) return null;
+    return num.tryParse(text);
+  }
 }
 
 class DocumentColumnMapping {
@@ -769,8 +791,7 @@ class DocumentColumnMapping {
           (json['invoiceColumn'] ?? json['invoice_column'])?.toString(),
       mappingColumn:
           (json['mappingColumn'] ?? json['mapping_column'])?.toString(),
-      variableName:
-          (json['variableName'] ?? json['variable_name'])?.toString(),
+      variableName: (json['variableName'] ?? json['variable_name'])?.toString(),
       formula: json['formula']?.toString(),
       decimals: (json['decimals'] as num?)?.toInt(),
     );
@@ -822,7 +843,8 @@ class DocumentTemplateConfig {
   final List<String> totalValueColumns;
   final Map<String, dynamic> matchingConfig;
 
-  String? get matchingColumn => matchingSource.invoiceColumn ?? matchingSource.variable;
+  String? get matchingColumn =>
+      matchingSource.invoiceColumn ?? matchingSource.variable;
   String? get uomColumn => uomSource.invoiceColumn ?? uomSource.variable;
 
   factory DocumentTemplateConfig.fromJson(Map<String, dynamic> json) {
@@ -1005,7 +1027,8 @@ class DocumentMatchingConfig {
       removePunctuation: normalization['removePunctuation'] as bool? ?? true,
       collapseSpaces: normalization['collapseSpaces'] as bool? ?? true,
       normalizeUnits: normalization['normalizeUnits'] as bool? ?? true,
-      normalizePackTokens: normalization['normalizePackTokens'] as bool? ?? true,
+      normalizePackTokens:
+          normalization['normalizePackTokens'] as bool? ?? true,
       charSimilarityWeight:
           (scoring['charSimilarityWeight'] as num?)?.toDouble() ?? 0.6,
       tokenSimilarityWeight:
@@ -1068,8 +1091,7 @@ class DocumentMatchingConfig {
       collapseSpaces: collapseSpaces ?? this.collapseSpaces,
       normalizeUnits: normalizeUnits ?? this.normalizeUnits,
       normalizePackTokens: normalizePackTokens ?? this.normalizePackTokens,
-      charSimilarityWeight:
-          charSimilarityWeight ?? this.charSimilarityWeight,
+      charSimilarityWeight: charSimilarityWeight ?? this.charSimilarityWeight,
       tokenSimilarityWeight:
           tokenSimilarityWeight ?? this.tokenSimilarityWeight,
       prefixSimilarityWeight:
@@ -1077,8 +1099,7 @@ class DocumentMatchingConfig {
       exactBoost: exactBoost ?? this.exactBoost,
       autoMatchThreshold: autoMatchThreshold ?? this.autoMatchThreshold,
       reviewThreshold: reviewThreshold ?? this.reviewThreshold,
-      minGapToSecondBest:
-          minGapToSecondBest ?? this.minGapToSecondBest,
+      minGapToSecondBest: minGapToSecondBest ?? this.minGapToSecondBest,
       blockAutoIfNumericConflict:
           blockAutoIfNumericConflict ?? this.blockAutoIfNumericConflict,
       blockAutoIfUnitConflict:
@@ -1091,8 +1112,7 @@ class DocumentMatchingConfig {
       requireAdminForAliasSave:
           requireAdminForAliasSave ?? this.requireAdminForAliasSave,
       includeProductName: includeProductName ?? this.includeProductName,
-      includeVendorAliases:
-          includeVendorAliases ?? this.includeVendorAliases,
+      includeVendorAliases: includeVendorAliases ?? this.includeVendorAliases,
     );
   }
 
@@ -1243,7 +1263,9 @@ class DocumentProductOtherCost {
     final rawRate = json['rate'];
     return DocumentProductOtherCost(
       name: json['name']?.toString() ?? '',
-      rate: rawRate is num ? rawRate.toDouble() : double.tryParse('$rawRate') ?? 0,
+      rate: rawRate is num
+          ? rawRate.toDouble()
+          : double.tryParse('$rawRate') ?? 0,
     );
   }
 }
@@ -1258,7 +1280,9 @@ class DocumentProductTaxRule {
   factory DocumentProductTaxRule.fromJson(Map<String, dynamic> json) {
     final rawTipoImp = json['tipoImp'] ?? json['tipo_imp'];
     return DocumentProductTaxRule(
-      tipoImp: rawTipoImp is num ? rawTipoImp.toInt() : int.tryParse('$rawTipoImp') ?? 0,
+      tipoImp: rawTipoImp is num
+          ? rawTipoImp.toInt()
+          : int.tryParse('$rawTipoImp') ?? 0,
     );
   }
 }
@@ -1320,17 +1344,21 @@ class DocumentProductVendorAlias {
   final List<DocumentProductOtherCost> otrosCostos;
 
   factory DocumentProductVendorAlias.fromJson(Map<String, dynamic> json) {
-    final rawTaxes = json['impuestosAdicionales'] ?? json['impuestos_adicionales'];
+    final rawTaxes =
+        json['impuestosAdicionales'] ?? json['impuestos_adicionales'];
     final rawPackSizes = json['packSizes'] ?? json['pack_sizes'];
     final rawOtrosCostos = json['otrosCostos'] ?? json['otros_costos'];
     return DocumentProductVendorAlias(
       id: json['id']?.toString(),
       name: json['name']?.toString() ?? '',
       supplier: json['supplier']?.toString() ?? '',
-      supplierId: json['supplierId']?.toString() ?? json['supplier_id']?.toString(),
-      supplierCode: json['supplierCode']?.toString() ?? json['supplier_code']?.toString(),
+      supplierId:
+          json['supplierId']?.toString() ?? json['supplier_id']?.toString(),
+      supplierCode:
+          json['supplierCode']?.toString() ?? json['supplier_code']?.toString(),
       method: json['method']?.toString() ?? '',
-      isPrimary: json['isPrimary'] as bool? ?? json['is_primary'] as bool? ?? false,
+      isPrimary:
+          json['isPrimary'] as bool? ?? json['is_primary'] as bool? ?? false,
       impuestosAdicionales: rawTaxes is List
           ? rawTaxes
               .whereType<Map>()
@@ -1378,6 +1406,7 @@ class DocumentProductCandidate {
     this.supplierCode,
     this.supplierName,
     this.purchaseTreatment = 'inventory',
+    this.dteMappingEnabled = true,
     this.vendorNames = const <DocumentProductVendorAlias>[],
     this.impuestosAdicionales = const <DocumentProductTaxRule>[],
     this.otrosCostos = const <DocumentProductOtherCost>[],
@@ -1392,16 +1421,76 @@ class DocumentProductCandidate {
   final String? supplierCode;
   final String? supplierName;
   final String purchaseTreatment;
+  final bool dteMappingEnabled;
   final List<DocumentProductVendorAlias> vendorNames;
   final List<DocumentProductTaxRule> impuestosAdicionales;
   final List<DocumentProductOtherCost> otrosCostos;
   final String? matchLabel;
   final String? matchSource;
 
+  DocumentProductCandidate copyWith({
+    String? id,
+    String? name,
+    String? sku,
+    double? cost,
+    String? supplierCode,
+    String? supplierName,
+    String? purchaseTreatment,
+    bool? dteMappingEnabled,
+    List<DocumentProductVendorAlias>? vendorNames,
+    List<DocumentProductTaxRule>? impuestosAdicionales,
+    List<DocumentProductOtherCost>? otrosCostos,
+    String? matchLabel,
+    String? matchSource,
+  }) {
+    return DocumentProductCandidate(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      sku: sku ?? this.sku,
+      cost: cost ?? this.cost,
+      supplierCode: supplierCode ?? this.supplierCode,
+      supplierName: supplierName ?? this.supplierName,
+      purchaseTreatment: purchaseTreatment ?? this.purchaseTreatment,
+      dteMappingEnabled: dteMappingEnabled ?? this.dteMappingEnabled,
+      vendorNames: vendorNames ?? this.vendorNames,
+      impuestosAdicionales: impuestosAdicionales ?? this.impuestosAdicionales,
+      otrosCostos: otrosCostos ?? this.otrosCostos,
+      matchLabel: matchLabel ?? this.matchLabel,
+      matchSource: matchSource ?? this.matchSource,
+    );
+  }
+
   factory DocumentProductCandidate.fromJson(Map<String, dynamic> json) {
     final rawVendorNames = json['vendorNames'] ?? json['vendor_names'];
-    final rawTaxes = json['impuestosAdicionales'] ?? json['impuestos_adicionales'];
+    final rawDteAliases = json['dteAliases'] ?? json['dte_aliases'];
+    final rawDtePackSizes = json['dtePackSizes'] ?? json['dte_pack_sizes'];
+    final rawTaxes =
+        json['impuestosAdicionales'] ?? json['impuestos_adicionales'];
     final rawOtrosCostos = json['otrosCostos'] ?? json['otros_costos'];
+    final vendorAliases = _parseVendorAliases(rawVendorNames);
+    final dteAliases = _parseVendorAliases(rawDteAliases);
+    final dtePackSizes = _parsePackSizesByAlias(rawDtePackSizes);
+    final aliases = _mergeVendorAliases(
+      vendorAliases,
+      dteAliases.map((alias) {
+        final packSizes = alias.packSizes.isNotEmpty
+            ? alias.packSizes
+            : dtePackSizes[_aliasKey(alias.name)] ??
+                const <DocumentProductPackSize>[];
+        return DocumentProductVendorAlias(
+          id: alias.id,
+          name: alias.name,
+          supplier: alias.supplier,
+          supplierId: alias.supplierId,
+          supplierCode: alias.supplierCode,
+          method: alias.method,
+          isPrimary: alias.isPrimary,
+          impuestosAdicionales: alias.impuestosAdicionales,
+          packSizes: packSizes,
+          otrosCostos: alias.otrosCostos,
+        );
+      }).toList(growable: false),
+    );
     return DocumentProductCandidate(
       id: json['id']?.toString() ?? '',
       name: json['name']?.toString() ?? 'Producto sin nombre',
@@ -1410,14 +1499,8 @@ class DocumentProductCandidate {
       supplierCode: json['supplier_code']?.toString(),
       supplierName: json['supplier_name']?.toString(),
       purchaseTreatment: json['purchase_treatment']?.toString() ?? 'inventory',
-      vendorNames: rawVendorNames is List
-          ? rawVendorNames
-              .whereType<Map>()
-              .map((item) => DocumentProductVendorAlias.fromJson(
-                    Map<String, dynamic>.from(item),
-                  ))
-              .toList(growable: false)
-          : const <DocumentProductVendorAlias>[],
+      dteMappingEnabled: json['dte_mapping_enabled'] as bool? ?? true,
+      vendorNames: aliases,
       impuestosAdicionales: rawTaxes is List
           ? rawTaxes
               .whereType<Map>()
@@ -1438,6 +1521,53 @@ class DocumentProductCandidate {
       matchSource: json['match_source']?.toString(),
     );
   }
+
+  static List<DocumentProductVendorAlias> _parseVendorAliases(dynamic value) {
+    if (value is! List) return const <DocumentProductVendorAlias>[];
+    return value
+        .whereType<Map>()
+        .map((item) => DocumentProductVendorAlias.fromJson(
+            Map<String, dynamic>.from(item)))
+        .where((alias) => alias.name.trim().isNotEmpty)
+        .toList(growable: false);
+  }
+
+  static Map<String, List<DocumentProductPackSize>> _parsePackSizesByAlias(
+    dynamic value,
+  ) {
+    if (value is! List) return const <String, List<DocumentProductPackSize>>{};
+    final byAlias = <String, List<DocumentProductPackSize>>{};
+    for (final item in value.whereType<Map>()) {
+      final json = Map<String, dynamic>.from(item);
+      final alias = (json['alias'] ?? json['name'] ?? '').toString();
+      final key = _aliasKey(alias);
+      if (key.isEmpty) continue;
+      byAlias.putIfAbsent(key, () => <DocumentProductPackSize>[]);
+      byAlias[key]!.add(DocumentProductPackSize.fromJson(json));
+    }
+    return byAlias;
+  }
+
+  static List<DocumentProductVendorAlias> _mergeVendorAliases(
+    List<DocumentProductVendorAlias> primary,
+    List<DocumentProductVendorAlias> secondary,
+  ) {
+    final merged = <DocumentProductVendorAlias>[];
+    final seen = <String>{};
+    for (final alias in [...primary, ...secondary]) {
+      final key = [
+        _aliasKey(alias.name),
+        alias.supplierId ?? '',
+        alias.supplier.toLowerCase(),
+        alias.method.toLowerCase(),
+      ].join('|');
+      if (seen.add(key)) merged.add(alias);
+    }
+    return merged;
+  }
+
+  static String _aliasKey(String value) =>
+      value.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
 }
 
 class DocumentMatchCandidate {
@@ -1466,12 +1596,14 @@ class DocumentLineMatchReview {
     required this.candidates,
     required this.decision,
     required this.gap,
+    this.matchedProduct,
   });
 
   final DocumentLineMatch match;
   final List<DocumentMatchCandidate> candidates;
   final String decision;
   final double gap;
+  final DocumentProductCandidate? matchedProduct;
 
   DocumentMatchCandidate? get bestCandidate =>
       candidates.isEmpty ? null : candidates.first;

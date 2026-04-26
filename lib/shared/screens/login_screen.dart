@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../config/public_store_config.dart';
 import '../services/auth_service.dart';
 import '../services/tenant_signup_service.dart';
 import '../widgets/app_button.dart';
@@ -210,7 +211,9 @@ class _LoginScreenState extends State<LoginScreen> {
                 const SizedBox(height: 8),
                 Text('🏪 Tu tienda: ${tenant.shopName}'),
                 const SizedBox(height: 4),
-                Text('🌐 URL: https://${tenant.subdomain}.bikeshop-erp.app'),
+                Text(
+                  '🌐 URL: ${PublicStoreConfig.subdomainUrl(tenant.subdomain ?? "")}',
+                ),
               ],
             ),
             backgroundColor: Colors.green,
@@ -359,7 +362,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         prefixIcon: Icon(Icons.store),
                         hintText: 'Ej: Vinabike',
                         helperText:
-                            'Se usará para crear tu URL: nombre.bikeshop-erp.app',
+                            'Se usará para crear tu URL: nombre.${PublicStoreConfig.primaryDomain}',
                       ),
                       validator: (value) {
                         if (!_isRegisterMode) return null;

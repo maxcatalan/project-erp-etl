@@ -174,6 +174,11 @@ const List<MenuSubItem> _inventoryMenuItems = [
     title: 'Movimientos',
     route: '/inventory/movements',
   ),
+  MenuSubItem(
+    icon: Icons.auto_graph_outlined,
+    title: 'Reabastecimiento',
+    route: '/inventory/replenishment',
+  ),
 ];
 
 const String _inventorySectionKey = 'inventory';
@@ -232,6 +237,51 @@ const List<MenuSubItem> _purchasesMenuItems = [
 ];
 
 const String _purchasesSectionKey = 'purchases';
+
+const List<MenuSubItem> _documentIntelligenceMenuItems = [
+  MenuSubItem(
+    icon: Icons.dashboard_outlined,
+    title: 'Overview',
+    route: '/document-intelligence',
+  ),
+  MenuSubItem(
+    icon: Icons.account_tree_outlined,
+    title: 'ERP',
+    route: '/document-intelligence/erp',
+  ),
+  MenuSubItem(
+    icon: Icons.storefront_outlined,
+    title: 'Vendor',
+    route: '/document-intelligence/vendor',
+  ),
+  MenuSubItem(
+    icon: Icons.rule_folder_outlined,
+    title: 'Extraction Config',
+    route: '/document-intelligence/extraction-config',
+  ),
+  MenuSubItem(
+    icon: Icons.document_scanner_outlined,
+    title: 'Read & Transform',
+    route: '/document-intelligence/read-transform',
+  ),
+  MenuSubItem(
+    icon: Icons.table_chart_outlined,
+    title: 'Mapping Table',
+    route: '/document-intelligence/mapping-table',
+  ),
+  MenuSubItem(
+    icon: Icons.join_right_outlined,
+    title: 'Matching',
+    route: '/document-intelligence/matching',
+  ),
+  MenuSubItem(
+    icon: Icons.account_tree_outlined,
+    title: 'Data Lineage',
+    route: '/document-intelligence/lineage',
+  ),
+];
+
+const String _documentIntelligenceSectionKey = 'document_intelligence';
 
 const List<MenuSubItem> _posMenuItems = [
   MenuSubItem(
@@ -322,6 +372,15 @@ String _getTitleFromRoute(String route) {
     '/sales/reports/by-product': 'Ventas por Artículo',
     '/sales/reports/by-customer': 'Ventas por Cliente',
     '/purchases/suppliers': 'Compras',
+    '/purchases/dte-ocr': 'DTE + OCR Inteligente',
+    '/document-intelligence': 'DTE + OCR Inteligente',
+    '/document-intelligence/erp': 'ERP',
+    '/document-intelligence/vendor': 'Vendor',
+    '/document-intelligence/extraction-config': 'Extraction Config',
+    '/document-intelligence/read-transform': 'Read & Transform',
+    '/document-intelligence/mapping-table': 'Mapping Table',
+    '/document-intelligence/matching': 'Matching',
+    '/document-intelligence/lineage': 'Data Lineage',
     '/pos': 'POS',
     '/hr/employees': 'Trabajadores',
     '/website': 'Sitio Web',
@@ -520,7 +579,8 @@ class _SidebarOptionsPanel extends StatelessWidget {
                     children: [
                       Icon(Icons.zoom_in,
                           size: 18,
-                          color: theme.colorScheme.onSurface.withValues(alpha: 0.7)),
+                          color: theme.colorScheme.onSurface
+                              .withValues(alpha: 0.7)),
                       const SizedBox(width: 12),
                       Text('Zoom', style: theme.textTheme.bodyMedium),
                       const Spacer(),
@@ -559,7 +619,8 @@ class _SidebarOptionsPanel extends StatelessWidget {
                 ),
                 Divider(
                     height: 1,
-                    color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3)),
+                    color: theme.colorScheme.outlineVariant
+                        .withValues(alpha: 0.3)),
                 // Reorder modules
                 _OptionTile(
                   icon: navigationService.isReorderMode
@@ -613,7 +674,8 @@ class _OptionTile extends StatelessWidget {
         child: Row(
           children: [
             Icon(icon,
-                size: 18, color: theme.colorScheme.onSurface.withValues(alpha: 0.7)),
+                size: 18,
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.7)),
             const SizedBox(width: 12),
             Text(label, style: theme.textTheme.bodyMedium),
           ],
@@ -1079,6 +1141,21 @@ class _AppSidebarState extends State<AppSidebar> {
           onExpansionChanged: (expand) =>
               _handleExpansionChange(_purchasesSectionKey, expand, navService),
         );
+      case 'document_intelligence':
+        return ExpandableMenuItem(
+          key: ValueKey(moduleKey),
+          icon: Icons.document_scanner_outlined,
+          activeIcon: Icons.document_scanner,
+          title: 'DTE + OCR',
+          currentLocation: currentLocation,
+          subItems: _documentIntelligenceMenuItems,
+          isExpanded: expandedSection == _documentIntelligenceSectionKey,
+          onExpansionChanged: (expand) => _handleExpansionChange(
+            _documentIntelligenceSectionKey,
+            expand,
+            navService,
+          ),
+        );
       case 'pos':
         return ExpandableMenuItem(
           key: ValueKey(moduleKey),
@@ -1202,6 +1279,9 @@ class _AppSidebarState extends State<AppSidebar> {
     }
     if (_matchesLocation(location, _purchasesMenuItems)) {
       return _purchasesSectionKey;
+    }
+    if (_matchesLocation(location, _documentIntelligenceMenuItems)) {
+      return _documentIntelligenceSectionKey;
     }
     if (_matchesLocation(location, _posMenuItems)) {
       return _posSectionKey;
@@ -1360,7 +1440,8 @@ class _AppSidebarState extends State<AppSidebar> {
                           decoration: BoxDecoration(
                             color: theme.colorScheme.surface,
                             border: Border.all(
-                              color: theme.colorScheme.primary.withValues(alpha: 0.3),
+                              color: theme.colorScheme.primary
+                                  .withValues(alpha: 0.3),
                               width: 1,
                             ),
                             borderRadius: BorderRadius.circular(8),
@@ -1513,8 +1594,8 @@ class _AppSidebarState extends State<AppSidebar> {
                             Icon(
                               Icons.logout_outlined,
                               size: 20,
-                              color:
-                                  theme.colorScheme.onSurface.withValues(alpha: 0.7),
+                              color: theme.colorScheme.onSurface
+                                  .withValues(alpha: 0.7),
                             ),
                             const SizedBox(width: 12),
                             Expanded(
@@ -1546,8 +1627,8 @@ class _AppSidebarState extends State<AppSidebar> {
                             icon: Icon(
                               Icons.more_horiz,
                               size: 18,
-                              color:
-                                  theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                              color: theme.colorScheme.onSurface
+                                  .withValues(alpha: 0.6),
                             ),
                             iconSize: 18,
                             padding: EdgeInsets.zero,
@@ -1577,8 +1658,8 @@ class _AppSidebarState extends State<AppSidebar> {
                             },
                             style: IconButton.styleFrom(
                               backgroundColor: theme.colorScheme.surface,
-                              foregroundColor:
-                                  theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                              foregroundColor: theme.colorScheme.onSurface
+                                  .withValues(alpha: 0.6),
                             ),
                           ),
                         ],
@@ -1798,6 +1879,10 @@ class _AppDrawerState extends State<AppDrawer> {
       'inventory': ('Inventario', Icons.inventory_2),
       'sales': ('Ventas', Icons.point_of_sale),
       'purchases': ('Compras', Icons.shopping_cart),
+      'document_intelligence': (
+        'DTE + OCR',
+        Icons.document_scanner_outlined,
+      ),
       'pos': ('POS', Icons.storefront),
       'hr': ('RR.HH.', Icons.badge),
       'tools': ('Herramientas', Icons.build_circle),
@@ -2156,6 +2241,21 @@ class _AppDrawerState extends State<AppDrawer> {
             onNavigate: (route) {
               Navigator.pop(context);
               _handleMobileNavigation(context, route, 'Compras');
+            },
+          ),
+
+          ExpandableMenuItem(
+            icon: Icons.document_scanner_outlined,
+            activeIcon: Icons.document_scanner,
+            title: 'DTE + OCR',
+            subItems: _documentIntelligenceMenuItems,
+            currentLocation: currentLocation,
+            isExpanded: _expandedSection == 'document_intelligence',
+            onExpansionChanged: (expand) =>
+                _handleExpansionChange('document_intelligence', expand),
+            onNavigate: (route) {
+              Navigator.pop(context);
+              _handleMobileNavigation(context, route, 'DTE + OCR');
             },
           ),
 

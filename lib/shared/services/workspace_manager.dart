@@ -75,6 +75,16 @@ String getRouteTitle(String path) {
     '/purchases/suppliers/new': 'Nuevo Proveedor',
     '/purchases/payments': 'Pagos a Proveedores',
     '/purchases/smart-list': 'Lista Inteligente',
+    '/purchases/dte-ocr': 'DTE + OCR Inteligente',
+    '/document-intelligence': 'DTE + OCR Inteligente',
+    '/document-intelligence/data-source': 'Data Source',
+    '/document-intelligence/erp': 'ERP',
+    '/document-intelligence/vendor': 'Vendor',
+    '/document-intelligence/extraction-config': 'Extraction Config',
+    '/document-intelligence/read-transform': 'Read & Transform',
+    '/document-intelligence/mapping-table': 'Mapping Table',
+    '/document-intelligence/matching': 'Matching',
+    '/document-intelligence/lineage': 'Data Lineage',
 
     // POS
     '/pos': 'Punto de Venta',
@@ -237,7 +247,9 @@ class WorkspaceManager extends ChangeNotifier {
       final browserUrl = getInitialBrowserUrl();
       if (browserUrl != null) {
         final uri = Uri.parse(browserUrl);
-        final path = uri.path;
+        final fragment = uri.fragment;
+        final fragmentRoute = fragment.startsWith('/') ? fragment : null;
+        final path = fragmentRoute ?? uri.path;
 
         // Check for ERP routes (not public store routes)
         if (path.startsWith('/mail') ||
@@ -246,6 +258,7 @@ class WorkspaceManager extends ChangeNotifier {
             path.startsWith('/inventory') ||
             path.startsWith('/sales') ||
             path.startsWith('/purchases') ||
+            path.startsWith('/document-intelligence') ||
             path.startsWith('/taller') ||
             path.startsWith('/clientes') ||
             path.startsWith('/hr') ||
@@ -255,7 +268,8 @@ class WorkspaceManager extends ChangeNotifier {
             path.startsWith('/chat')) {
           // Use the path (without query params for the initial route title,
           // but WITH query params for actual navigation)
-          initialRoute = uri.toString().replaceFirst(uri.origin, '');
+          initialRoute =
+              fragmentRoute ?? uri.toString().replaceFirst(uri.origin, '');
           initialTitle = getRouteTitle(path);
           debugPrint(
               '🔗 [WorkspaceManager] Using URL from browser: $initialRoute');

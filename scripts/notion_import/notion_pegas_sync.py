@@ -18,16 +18,23 @@ from supabase import create_client, Client
 # CONFIGURATION
 # ============================================
 
+def require_env(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise ValueError(f"{name} must be set")
+    return value
+
+
 # Notion API Configuration
-NOTION_API_KEY = ""  # Set this to your Notion integration token
-NOTION_DATABASE_ID = ""  # Set this to your Notion database ID (from URL)
+NOTION_API_KEY = require_env("NOTION_API_KEY")
+NOTION_DATABASE_ID = require_env("NOTION_DATABASE_ID")
 NOTION_API_VERSION = "2022-06-28"
 NOTION_BASE_URL = "https://api.notion.com/v1"
 
 # Supabase Configuration
-SUPABASE_URL = "https://wjkfhefvxucqtuxttlsz.supabase.co"
-SUPABASE_SERVICE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Indqa2ZoZWZ2eHVjcXR1eHR0bHN6Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTcyNDE4MTM3NiwiZXhwIjoyMDM5NzU3Mzc2fQ.6XWO5a0bTLYE2LRB5G3AQ_c2w8mxIoTWAFGvxPPgYag"
-TENANT_ID = "5443b130-cc28-45af-a420-cd500b288890"
+SUPABASE_URL = require_env("SUPABASE_URL")
+SUPABASE_SERVICE_KEY = require_env("SUPABASE_SERVICE_ROLE_KEY")
+TENANT_ID = require_env("TENANT_ID")
 
 # Column Mapping Configuration
 # Maps Notion property names to mechanic_jobs columns

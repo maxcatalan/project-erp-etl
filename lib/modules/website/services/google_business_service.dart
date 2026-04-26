@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../../shared/config/supabase_config.dart';
 
 // ignore: avoid_web_libraries_in_flutter
 import 'package:web/web.dart'
@@ -24,8 +25,8 @@ class GoogleBusinessService with ChangeNotifier {
   static const _kWebOpenIntegrationsKey = 'google_oauth_open_integrations';
 
   // Edge Function URL for proxying Google Business API calls (bypasses CORS on web)
-  static const String _edgeFunctionUrl =
-      'https://xzdvtzdqjeyqxnkqprtf.supabase.co/functions/v1/google-business-reviews';
+  static final String _edgeFunctionUrl =
+      SupabaseConfig.functionUrl('google-business-reviews');
 
   GoogleBusinessService() {
     _lastProviderToken = _supabase.auth.currentSession?.providerToken;

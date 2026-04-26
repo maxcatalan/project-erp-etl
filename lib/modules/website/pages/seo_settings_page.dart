@@ -1136,7 +1136,7 @@ class _SeoSettingsPageState extends State<SeoSettingsPage>
         _buildTextField(
           controller: _canonicalUrlController,
           label: 'URL Canónica',
-          hint: 'https://vinabike.cl',
+          hint: 'https://example.com',
           icon: Icons.link,
         ),
       ],
@@ -1536,7 +1536,7 @@ class _SeoSettingsPageState extends State<SeoSettingsPage>
                       onPressed: () {
                         final url = controller.text.startsWith('http')
                             ? controller.text
-                            : 'https://vinabike.cl${controller.text}';
+                            : 'https://example.com${controller.text}';
                         Clipboard.setData(ClipboardData(text: url));
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(content: Text('URL copiada')),

@@ -35,6 +35,8 @@ migrate_working_dir/
 .pub/
 /build/
 /coverage/
+**/node_modules/
+node_modules/
 
 # Symbolication related
 app.*.symbols
@@ -74,3 +76,15 @@ flutter/
 !.env.example
 !assets/.env.example
 assets/.env
+
+# Python virtual environments
+venv/
+.venv/
+**/venv/
+**/.venv/
+
+# Tooling caches / local temp state
+supabase/.temp/
+cloudflare-worker/.wrangler/
+tmp/
+.tmp/

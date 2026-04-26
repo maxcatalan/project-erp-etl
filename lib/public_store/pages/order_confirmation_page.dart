@@ -580,15 +580,15 @@ class _OrderConfirmationPageState extends State<OrderConfirmationPage>
                           style: TextStyle(fontSize: 14),
                         ),
                         const SizedBox(height: 12),
-                        _buildPaymentInfo('Banco', 'Banco de Chile'),
-                        _buildPaymentInfo('Cuenta Corriente', '1234567890'),
-                        _buildPaymentInfo('RUT', '12.345.678-9'),
-                        _buildPaymentInfo('Nombre', 'Vinabike SpA'),
+                        _buildPaymentInfo('Banco', 'Configurar banco'),
+                        _buildPaymentInfo('Cuenta', 'Configurar cuenta'),
+                        _buildPaymentInfo('RUT', 'Configurar RUT'),
+                        _buildPaymentInfo('Nombre', 'Configurar nombre legal'),
                         _buildPaymentInfo(
                             'Monto', ChileanUtils.formatCurrency(order.total)),
                         const SizedBox(height: 12),
                         const Text(
-                          'Una vez realizada la transferencia, envía el comprobante a ventas@vinabike.cl con tu número de pedido.',
+                          'Una vez realizada la transferencia, envía el comprobante al correo de tu tienda junto con tu número de pedido.',
                           style: TextStyle(
                             fontSize: 12,
                             color: PublicStoreTheme.textSecondary,

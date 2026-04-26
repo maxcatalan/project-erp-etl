@@ -1,11 +1,15 @@
 import 'dart:async';
 import 'package:app_links/app_links.dart';
 import 'package:flutter/foundation.dart';
+import '../config/supabase_config.dart';
 import '../../modules/mail/providers/mail_account_manager.dart';
 
 /// Handles deep links for OAuth callbacks and other app-specific URLs.
-/// Listens for `vinabike://` scheme links and processes them accordingly.
 class DeepLinkHandler {
+  static const String _scheme = String.fromEnvironment(
+    'APP_DEEP_LINK_SCHEME',
+    defaultValue: 'com.proyectoerpetl.erp',
+  );
   static DeepLinkHandler? _instance;
   static DeepLinkHandler get instance {
     _instance ??= DeepLinkHandler._internal();
@@ -55,11 +59,8 @@ class DeepLinkHandler {
 
   /// Process incoming deep link
   void _handleDeepLink(Uri uri) {
-    // Expected format: vinabike://mail/oauth?provider=zoho&code=...
-    // or: vinabike://mail/oauth?provider=gmail&code=...
-
-    if (uri.scheme != 'vinabike') {
-      debugPrint('🔗 [DeepLink] Ignoring non-vinabike scheme: ${uri.scheme}');
+    if (uri.scheme != _scheme) {
+      debugPrint('🔗 [DeepLink] Ignoring non-app scheme: ${uri.scheme}');
       return;
     }
 
@@ -90,9 +91,7 @@ class DeepLinkHandler {
     final manager = MailAccountManager.instance;
 
     // Determine redirect URI based on provider
-    final redirectUri = provider == 'zoho'
-        ? 'https://xzdvtzdqjeyqxnkqprtf.supabase.co/functions/v1/zoho-oauth'
-        : 'https://xzdvtzdqjeyqxnkqprtf.supabase.co/functions/v1/gmail-oauth';
+    final redirectUri = SupabaseConfig.oauthRedirectUri(provider);
 
     try {
       debugPrint('🔗 [DeepLink] Exchanging OAuth code for tokens...');

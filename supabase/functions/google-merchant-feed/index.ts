@@ -89,9 +89,9 @@ serve(async (req) => {
       storeUrl = `https://${tenant.custom_domain}`
     } else if (tenant.subdomain) {
       // Use Firebase hosting pattern or configured URL
-      storeUrl = settingsMap.get('store_url') || `https://${tenant.subdomain}.vinabike.cl`
+      storeUrl = settingsMap.get('store_url') || `https://${tenant.subdomain}.${Deno.env.get('STORE_BASE_DOMAIN') || 'example.com'}`
     } else {
-      storeUrl = settingsMap.get('store_url') || 'https://vinabike.cl'
+      storeUrl = settingsMap.get('store_url') || `https://${Deno.env.get('STORE_BASE_DOMAIN') || 'example.com'}`
     }
 
     const storeName = settingsMap.get('store_name') || tenant.shop_name || 'Tienda'

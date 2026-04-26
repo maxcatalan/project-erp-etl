@@ -158,7 +158,7 @@ serve(async (req) => {
 
     // Build invitation link
     // Use redirect page to handle email client issues with hash routes
-    let baseUrl = Deno.env.get("APP_URL") || "https://project-vinabike.web.app";
+    let baseUrl = Deno.env.get("APP_URL") || "http://localhost";
     
     // If request has origin header, use it for local development
     const origin = req.headers.get("origin");

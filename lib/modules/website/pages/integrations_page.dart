@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../../shared/config/supabase_config.dart';
 import '../../../shared/widgets/branded_loading.dart';
 import '../../../shared/widgets/main_layout.dart';
 import '../services/google_business_service.dart';
@@ -43,8 +44,8 @@ class _IntegrationsPageState extends State<IntegrationsPage> {
   }
 
   String get _feedUrl {
-    const supabaseUrl = 'https://xzdvtzdqjeyqxnkqprtf.supabase.co/functions/v1';
-    return '$supabaseUrl/google-merchant-feed?tenant=$_subdomain';
+    return '${SupabaseConfig.functionUrl('google-merchant-feed')}'
+        '?tenant=$_subdomain';
   }
 
   @override

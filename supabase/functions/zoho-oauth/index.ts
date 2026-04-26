@@ -23,10 +23,9 @@ serve(async (req) => {
         // Check if this is a mobile OAuth callback
         const isMobile = state === 'mobile'
 
-        // Frontend URL (Base)
-        const frontendBase = 'https://project-vinabike.web.app'
-        // Mobile deep link base
-        const mobileDeepLink = 'vinabike://mail/oauth'
+        const frontendBase = Deno.env.get('APP_URL') || 'http://localhost'
+        const appScheme = Deno.env.get('APP_DEEP_LINK_SCHEME') || 'myapp'
+        const mobileDeepLink = `${appScheme}://mail/oauth`
 
         if (error) {
             if (isMobile) {

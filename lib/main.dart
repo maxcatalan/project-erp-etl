@@ -20,6 +20,7 @@ import 'shared/services/navigation_service.dart';
 import 'shared/services/tenant_service.dart';
 import 'shared/services/user_management_service.dart';
 import 'shared/services/workspace_manager.dart';
+import 'shared/config/public_store_config.dart';
 import 'shared/config/supabase_config.dart';
 import 'shared/widgets/workspace_tab_bar.dart';
 import 'shared/utils/web_url.dart';
@@ -67,7 +68,6 @@ import 'modules/spreadsheets/services/spreadsheet_service.dart';
 import 'shared/services/window_zoom_service.dart';
 import 'shared/widgets/window_zoom_scope.dart';
 import 'shared/widgets/branded_loading.dart';
-import 'package:flutter_web_plugins/url_strategy.dart';
 import 'shared/services/remote_scanner_service.dart';
 import 'shared/services/barcode_scanner_service.dart';
 import 'shared/widgets/scanner_bridge_scope.dart';
@@ -89,6 +89,25 @@ class AppScrollBehavior extends MaterialScrollBehavior {
 // CRITICAL: Capture the initial URL BEFORE usePathUrlStrategy() modifies it!
 // This is needed for MercadoPago redirects and direct URL navigation to work.
 String? _initialBrowserUrl;
+
+String? _initialGoRouterLocationFromBrowserUrl(String? browserUrl) {
+  if (browserUrl == null || browserUrl.isEmpty) return null;
+
+  try {
+    final uri = Uri.parse(browserUrl);
+    final fragment = uri.fragment;
+    if (fragment.startsWith('/')) {
+      return fragment;
+    }
+
+    final path = uri.path.isEmpty ? '/' : uri.path;
+    final query = uri.hasQuery ? '?${uri.query}' : '';
+    return '$path$query';
+  } catch (_) {
+    if (browserUrl.startsWith('/')) return browserUrl;
+    return null;
+  }
+}
 
 // Performance timing for initialization
 final _initTimings = <String, int>{};
@@ -141,11 +160,14 @@ Future<void> main() async {
     WidgetsFlutterBinding.ensureInitialized();
     _logTiming('FLUTTER_BINDING');
 
-    // Use clean URLs (no hash #) for web
-    usePathUrlStrategy();
+    // Hash-based routing (#/ruta) — avoids back-button reload issues on web
+    // usePathUrlStrategy(); // disabled: path URLs cause full reloads on browser back
     _logTiming('URL_STRATEGY');
 
     final isPublicStoreHost = _detectPublicStoreHost();
+    if (kIsWeb && !isPublicStoreHost) {
+      canonicalizeErpHashUrl();
+    }
 
     if (!SupabaseConfig.isConfigured && kDebugMode) {
       debugPrint(
@@ -156,11 +178,14 @@ Future<void> main() async {
     if (!isPublicStoreHost) {
       // Skip Firebase on Safari/iOS web - they don't support FCM properly
       // and cause the app to hang during initialization
-      final skipFirebase = kIsWeb && shouldSkipFirebase();
+      final skipFirebase = !PublicStoreConfig.firebaseEnabled ||
+          (kIsWeb && shouldSkipFirebase());
       if (skipFirebase) {
-        debugPrint(
-            '⚠️ [Main] Safari/iOS detected - skipping Firebase initialization');
-        _logTiming('FIREBASE_INIT_SKIPPED', 'safari_ios');
+        debugPrint('⚠️ [Main] Firebase initialization skipped');
+        _logTiming(
+          'FIREBASE_INIT_SKIPPED',
+          PublicStoreConfig.firebaseEnabled ? 'safari_ios' : 'disabled',
+        );
       } else {
         try {
           await Firebase.initializeApp(
@@ -635,12 +660,12 @@ class VinabikeApp extends StatelessWidget {
             // Use the URL captured at startup (before usePathUrlStrategy modified it)
             // This is critical for MercadoPago redirects and direct URL navigation
             final initialLocationOverride = () {
-              if (kIsWeb && _initialBrowserUrl != null) {
-                final uri = Uri.parse(_initialBrowserUrl!);
+              if (kIsWeb) {
+                final initialLocation =
+                    _initialGoRouterLocationFromBrowserUrl(_initialBrowserUrl);
                 debugPrint(
-                    '🔍 [Main] Using captured initial URL: $_initialBrowserUrl');
-                return uri
-                    .toString(); // Just pass the full URL string (or path+query)
+                    '🔍 [Main] Using captured initial route: $initialLocation ($_initialBrowserUrl)');
+                return initialLocation;
               }
               return null;
             }();
@@ -819,10 +844,10 @@ class _WorkspaceRouterViewState extends State<_WorkspaceRouterView>
 
     // Listen for notification taps to navigate to specific chats
     // Only handle if this is the active workspace
+    final workspaceManager =
+        Provider.of<WorkspaceManager>(context, listen: false);
     _notificationTapSubscription =
         NotificationService().onNotificationTap.listen((route) {
-      final workspaceManager =
-          Provider.of<WorkspaceManager>(context, listen: false);
       final myIndex = workspaceManager.workspaces.indexOf(widget.workspace);
 
       // Only navigate if this workspace is the active one
@@ -901,8 +926,5 @@ bool _detectPublicStoreHost() {
   }
 
   final host = Uri.base.host.toLowerCase();
-  return host == 'vinabike-store.web.app' ||
-      host == 'vinabike-store.firebaseapp.com' ||
-      host == 'vinabike.cl' ||
-      host == 'www.vinabike.cl';
+  return PublicStoreConfig.isPublicStoreHost(host);
 }

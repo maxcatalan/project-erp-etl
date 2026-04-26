@@ -35,6 +35,96 @@ class DocumentIntelligenceService {
   final DocumentExtractionEngine _extractionEngine = DocumentExtractionEngine();
   final DocumentMatchingEngine _matchingEngine = const DocumentMatchingEngine();
 
+  Future<List<DocumentIntelligenceReadinessCheck>> runReadinessChecks() async {
+    final checks = <DocumentIntelligenceReadinessCheck>[];
+    final requiredTables = <String>[
+      'document_ingestions',
+      'document_ingestion_files',
+      'supplier_document_configs',
+      'document_line_matches',
+      'document_product_aliases',
+      'document_intelligence_erps',
+      'document_intelligence_vendor_profiles',
+    ];
+
+    for (final table in requiredTables) {
+      try {
+        await _databaseService.select(table, limit: 1);
+        checks.add(DocumentIntelligenceReadinessCheck(
+          label: 'Tabla $table',
+          ok: true,
+          detail: 'OK',
+        ));
+      } catch (error) {
+        checks.add(DocumentIntelligenceReadinessCheck(
+          label: 'Tabla $table',
+          ok: false,
+          detail: error.toString(),
+        ));
+      }
+    }
+
+    try {
+      final tenantId = await _tenantService.getTenantId();
+      if (tenantId == null || tenantId.isEmpty) {
+        checks.add(const DocumentIntelligenceReadinessCheck(
+          label: 'Tenant',
+          ok: false,
+          detail: 'Usuario sin tenant activo.',
+        ));
+      } else {
+        checks.add(DocumentIntelligenceReadinessCheck(
+          label: 'Tenant',
+          ok: true,
+          detail: tenantId,
+        ));
+        await _client.storage.from(storageBucket).list(path: tenantId);
+        checks.add(const DocumentIntelligenceReadinessCheck(
+          label: 'Storage document-intelligence',
+          ok: true,
+          detail: 'Bucket accesible.',
+        ));
+      }
+    } catch (error) {
+      checks.add(DocumentIntelligenceReadinessCheck(
+        label: 'Storage document-intelligence',
+        ok: false,
+        detail: error.toString(),
+      ));
+    }
+
+    try {
+      final result = await _geminiProxyService.generateContent(
+        model: geminiModel,
+        contents: const [
+          {
+            'role': 'user',
+            'parts': [
+              {'text': 'Return only {"ok":true}.'},
+            ],
+          },
+        ],
+        generationConfig: const {
+          'temperature': 0,
+          'responseMimeType': 'application/json',
+        },
+      );
+      checks.add(DocumentIntelligenceReadinessCheck(
+        label: 'Gemini proxy',
+        ok: result.text.trim().isNotEmpty,
+        detail: result.text.trim().isEmpty ? 'Respuesta vacia.' : 'OK',
+      ));
+    } catch (error) {
+      checks.add(DocumentIntelligenceReadinessCheck(
+        label: 'Gemini proxy',
+        ok: false,
+        detail: error.toString(),
+      ));
+    }
+
+    return checks;
+  }
+
   Future<List<DocumentIngestion>> listIngestions({int limit = 25}) async {
     try {
       final rows = await _databaseService.select(
@@ -85,22 +175,32 @@ class DocumentIntelligenceService {
     String? erpId,
     required SupplierDocumentMethod method,
   }) async {
-    dynamic query = _client
-        .from('supplier_document_configs')
-        .select()
-        .eq('supplier_id', supplierId)
-        .order('updated_at', ascending: false);
-    if (erpId != null && erpId.isNotEmpty) {
-      query = query.eq('erp_id', erpId);
-    }
-    final rows = await query;
-
-    for (final row in List<Map<String, dynamic>>.from(rows as List)) {
-      if (row['method'] == method.name && row['is_active'] != false) {
-        return SupplierDocumentConfig.fromJson(row);
+    Future<SupplierDocumentConfig?> load({String? targetErpId}) async {
+      dynamic query = _client
+          .from('supplier_document_configs')
+          .select()
+          .eq('supplier_id', supplierId)
+          .order('updated_at', ascending: false);
+      if (targetErpId != null && targetErpId.isNotEmpty) {
+        query = query.eq('erp_id', targetErpId);
+      } else {
+        query = query.filter('erp_id', 'is', null);
       }
+      final rows = await query;
+
+      for (final row in List<Map<String, dynamic>>.from(rows as List)) {
+        if (row['method'] == method.name && row['is_active'] != false) {
+          return SupplierDocumentConfig.fromJson(row);
+        }
+      }
+      return null;
     }
-    return null;
+
+    if (erpId != null && erpId.isNotEmpty) {
+      final exact = await load(targetErpId: erpId);
+      if (exact != null) return exact;
+    }
+    return load();
   }
 
   Future<SupplierDocumentConfig> saveSupplierConfig({
@@ -175,10 +275,6 @@ class DocumentIntelligenceService {
     if (ingestion.supplierId == null || ingestion.supplierId!.isEmpty) {
       throw StateError('La ingesta no tiene proveedor asignado.');
     }
-    if (ingestion.erpId == null || ingestion.erpId!.isEmpty) {
-      throw StateError('La ingesta no tiene ERP asignado.');
-    }
-
     final headerFields = ingestion.header.keys
         .where((key) => key.trim().isNotEmpty)
         .map((key) => DocumentTemplateField(key: key, label: _formatLabel(key)))
@@ -186,14 +282,6 @@ class DocumentIntelligenceService {
     final columns = _collectColumns(ingestion.lines);
     final primary = _inferPrimaryColumn(columns);
     final name = _inferNameColumn(columns, primary);
-    final erpRows = await _databaseService.select(
-      'document_intelligence_erps',
-      where: 'id=${ingestion.erpId!}',
-      limit: 1,
-    );
-    final erp = erpRows.isEmpty
-        ? null
-        : DocumentIntelligenceErpProfile.fromJson(erpRows.first);
     final template = DocumentTemplateConfig(
       name: 'Plantilla ${ingestion.displaySupplierName}',
       fields: headerFields,
@@ -220,16 +308,14 @@ class DocumentIntelligenceService {
       matchingSource: name.isEmpty
           ? const DocumentTemplateSourceRef()
           : DocumentTemplateSourceRef(invoiceColumn: name),
-      columnMappings: erp == null
-          ? const <DocumentColumnMapping>[]
-          : erp.columns
-              .map(
-                (column) => DocumentColumnMapping(
-                  erpColumn: column.name,
-                  type: 'blank',
-                ),
-              )
-              .toList(growable: false),
+      columnMappings: _canonicalErpColumns
+          .map(
+            (column) => DocumentColumnMapping(
+              erpColumn: column,
+              type: 'blank',
+            ),
+          )
+          .toList(growable: false),
     );
 
     return saveSupplierConfig(
@@ -248,13 +334,11 @@ class DocumentIntelligenceService {
     );
 
     final defaultErpId = await getDefaultErpId();
-    return rows
-        .map((row) {
-          final withDefault = Map<String, dynamic>.from(row);
-          withDefault['is_default'] = row['id']?.toString() == defaultErpId;
-          return DocumentIntelligenceErpProfile.fromJson(withDefault);
-        })
-        .toList(growable: false);
+    return rows.map((row) {
+      final withDefault = Map<String, dynamic>.from(row);
+      withDefault['is_default'] = row['id']?.toString() == defaultErpId;
+      return DocumentIntelligenceErpProfile.fromJson(withDefault);
+    }).toList(growable: false);
   }
 
   Future<DocumentIntelligenceErpProfile> saveErpProfile({
@@ -451,7 +535,8 @@ class DocumentIntelligenceService {
   }
 
   Future<String?> getMyCompanyRut() async {
-    final value = await getDocumentSetting('document_intelligence_my_company_rut');
+    final value =
+        await getDocumentSetting('document_intelligence_my_company_rut');
     return value == null || value.trim().isEmpty ? null : value;
   }
 
@@ -465,7 +550,8 @@ class DocumentIntelligenceService {
   Future<DocumentMatchingConfig> getMatchingConfig({
     Map<String, dynamic>? overrides,
   }) async {
-    final raw = await getDocumentSetting('document_intelligence_matching_config');
+    final raw =
+        await getDocumentSetting('document_intelligence_matching_config');
     Map<String, dynamic> saved = const <String, dynamic>{};
     if (raw != null && raw.trim().isNotEmpty) {
       try {
@@ -477,7 +563,8 @@ class DocumentIntelligenceService {
         saved = const <String, dynamic>{};
       }
     }
-    final merged = _mergeConfigMaps(saved, overrides ?? const <String, dynamic>{});
+    final merged =
+        _mergeConfigMaps(saved, overrides ?? const <String, dynamic>{});
     return DocumentMatchingConfig.fromJson(merged);
   }
 
@@ -524,26 +611,67 @@ class DocumentIntelligenceService {
       orderBy: 'name',
       limit: limit,
     );
+    final profiles = await _databaseService.select(
+      'document_intelligence_vendor_profiles',
+      fetchAll: true,
+    );
     final configs = await listSupplierConfigs();
 
     final methodsBySupplier = <String, List<SupplierDocumentMethod>>{};
     for (final config in configs) {
       methodsBySupplier.putIfAbsent(
           config.supplierId, () => <SupplierDocumentMethod>[]);
-      methodsBySupplier[config.supplierId]!.add(config.method);
+      if (!methodsBySupplier[config.supplierId]!.contains(config.method)) {
+        methodsBySupplier[config.supplierId]!.add(config.method);
+      }
     }
 
-    return suppliers.map((row) {
+    final overviewsById = <String, DocumentIntelligenceSupplierOverview>{};
+    for (final row in suppliers) {
       final id = row['id'] as String;
       final methods = methodsBySupplier[id] ?? const <SupplierDocumentMethod>[];
-      return DocumentIntelligenceSupplierOverview(
+      overviewsById[id] = DocumentIntelligenceSupplierOverview(
         id: id,
         name: (row['name'] as String?) ?? 'Proveedor sin nombre',
         rut: row['rut'] as String?,
         configuredMethods: methods,
         configCount: methods.length,
       );
-    }).toList(growable: false);
+    }
+
+    for (final profile in profiles) {
+      final id = profile['supplier_id']?.toString();
+      if (id == null || id.isEmpty || overviewsById.containsKey(id)) continue;
+      final methods = methodsBySupplier[id] ?? const <SupplierDocumentMethod>[];
+      overviewsById[id] = DocumentIntelligenceSupplierOverview(
+        id: id,
+        name: profile['name']?.toString().trim().isNotEmpty == true
+            ? profile['name'].toString()
+            : 'Proveedor sin nombre',
+        rut: profile['rut']?.toString(),
+        configuredMethods: methods,
+        configCount: methods.length,
+      );
+    }
+
+    for (final config in configs) {
+      if (overviewsById.containsKey(config.supplierId)) continue;
+      final name = config.configJson['name']?.toString();
+      final methods = methodsBySupplier[config.supplierId] ??
+          const <SupplierDocumentMethod>[];
+      overviewsById[config.supplierId] = DocumentIntelligenceSupplierOverview(
+        id: config.supplierId,
+        name: name?.trim().isNotEmpty == true
+            ? name!
+            : 'Proveedor ${config.supplierId}',
+        configuredMethods: methods,
+        configCount: methods.length,
+      );
+    }
+
+    final overviews = overviewsById.values.toList(growable: false)
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return overviews.take(limit).toList(growable: false);
   }
 
   Future<List<DocumentLineMatch>> listLineMatches({int limit = 50}) async {
@@ -564,6 +692,54 @@ class DocumentIntelligenceService {
     return _buildLineMatchReviews(matches);
   }
 
+  Future<Map<String, int>> refreshLineMatching({
+    int limit = 500,
+    bool onlyUnresolved = true,
+  }) async {
+    final matches = await listLineMatches(limit: limit);
+    final targets = matches.where((match) {
+      final status = match.resolutionStatus.toLowerCase();
+      if (status == 'ignored') return false;
+      return onlyUnresolved ? status == 'unmatched' : true;
+    }).toList(growable: false);
+    final reviews = await _buildLineMatchReviews(targets);
+    var matchedCount = 0;
+    var unmatchedCount = 0;
+
+    for (final review in reviews) {
+      final best = review.bestCandidate;
+      final shouldMatch = best != null && review.decision == 'auto';
+      if (shouldMatch) {
+        matchedCount++;
+      } else {
+        unmatchedCount++;
+      }
+      await _databaseService.update('document_line_matches', review.match.id, {
+        'candidate_product_ids': review.candidates
+            .map((candidate) => candidate.product.id)
+            .toList(growable: false),
+        'matched_product_id': shouldMatch ? best.product.id : null,
+        'match_score': shouldMatch ? best.score : null,
+        'resolution_status': shouldMatch ? 'matched' : 'unmatched',
+        'resolution_notes': shouldMatch
+            ? 'Re-run matching: auto-match por reglas OCR'
+            : review.candidates.isEmpty
+                ? 'Re-run matching: sin candidatos'
+                : 'Re-run matching: pendiente de revision',
+        'resolved_by': shouldMatch ? _client.auth.currentUser?.id : null,
+        'resolved_at':
+            shouldMatch ? DateTime.now().toUtc().toIso8601String() : null,
+      });
+    }
+
+    return {
+      'scanned': targets.length,
+      'matched': matchedCount,
+      'unmatched': unmatchedCount,
+      'skipped': matches.length - targets.length,
+    };
+  }
+
   Future<DocumentLineMatchReview> getLineMatchReview(
     DocumentLineMatch match,
   ) async {
@@ -574,6 +750,7 @@ class DocumentIntelligenceService {
             candidates: const <DocumentMatchCandidate>[],
             decision: 'reject',
             gap: 0,
+            matchedProduct: null,
           )
         : reviews.first;
   }
@@ -596,22 +773,17 @@ class DocumentIntelligenceService {
   }) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return const <DocumentProductCandidate>[];
-
-    final tokens = trimmed
-        .split(RegExp(r'\s+'))
-        .where((token) => token.trim().isNotEmpty)
-        .take(5)
-        .toList(growable: false);
-    final rows = await _databaseService.searchRecordsMultiToken(
-      'products',
-      ['name', 'sku', 'barcode', 'supplier_code', 'manufacturer_sku'],
-      tokens,
-      limit: limit,
+    final records = await listMappingProducts(
+      search: trimmed,
+      limit: limit * 3,
     );
-
-    return rows
-        .map(DocumentProductCandidate.fromJson)
-        .where((product) => product.id.isNotEmpty)
+    return records
+        .take(limit)
+        .map(
+          (record) => record.product.copyWith(
+            vendorNames: record.aliases,
+          ),
+        )
         .toList(growable: false);
   }
 
@@ -634,21 +806,66 @@ class DocumentIntelligenceService {
           .where((token) => token.trim().isNotEmpty)
           .take(5)
           .toList(growable: false);
-      productRows = await _databaseService.searchRecordsMultiToken(
+      final matchedRows = await _databaseService.searchRecordsMultiToken(
         'products',
-        ['name', 'sku', 'barcode', 'supplier_code', 'manufacturer_sku'],
+        [
+          'name',
+          'sku',
+          'barcode',
+          'supplier_code',
+          'manufacturer_sku',
+          'dte_match_key',
+        ],
         tokens,
         limit: limit,
       );
+      final productById = <String, Map<String, dynamic>>{
+        for (final row in matchedRows)
+          if (row['id'] != null) row['id'].toString(): row,
+      };
+      final escaped = trimmed.replaceAll(',', ' ').trim();
+      if (escaped.isNotEmpty) {
+        final aliasRows = List<Map<String, dynamic>>.from(
+          (await _client
+              .from('document_product_aliases')
+              .select('product_id')
+              .or(
+                'alias.ilike.%$escaped%,supplier_name.ilike.%$escaped%,supplier_code.ilike.%$escaped%,method.ilike.%$escaped%',
+              )
+              .limit(limit * 3)) as List,
+        );
+        final missingIds = aliasRows
+            .map((row) => row['product_id']?.toString())
+            .where((id) => id != null && id.isNotEmpty)
+            .cast<String>()
+            .where((id) => !productById.containsKey(id))
+            .toSet()
+            .toList(growable: false);
+        if (missingIds.isNotEmpty) {
+          final extraRows = await _databaseService.select(
+            'products',
+            where: 'id',
+            whereIn: missingIds,
+            fetchAll: true,
+          );
+          for (final row in extraRows) {
+            if (row['id'] != null) {
+              productById[row['id'].toString()] = row;
+            }
+          }
+        }
+      }
+      productRows = productById.values.toList(growable: false);
     }
 
     final products = productRows
         .map(DocumentProductCandidate.fromJson)
-        .where((product) => product.id.isNotEmpty)
+        .where((product) => product.id.isNotEmpty && product.dteMappingEnabled)
         .toList(growable: false);
     if (products.isEmpty) return const <DocumentMappingProductRecord>[];
 
-    final productIds = products.map((product) => product.id).toList(growable: false);
+    final productIds =
+        products.map((product) => product.id).toList(growable: false);
     final aliasRows = List<Map<String, dynamic>>.from(
       (await _client
           .from('document_product_aliases')
@@ -662,7 +879,8 @@ class DocumentIntelligenceService {
     for (final row in aliasRows) {
       final productId = row['product_id']?.toString();
       if (productId == null || productId.isEmpty) continue;
-      aliasesByProduct.putIfAbsent(productId, () => <DocumentProductVendorAlias>[]);
+      aliasesByProduct.putIfAbsent(
+          productId, () => <DocumentProductVendorAlias>[]);
       aliasesByProduct[productId]!.add(
         DocumentProductVendorAlias.fromJson({
           'id': row['id'],
@@ -812,15 +1030,95 @@ class DocumentIntelligenceService {
     }
 
     if (id != null && id.isNotEmpty) {
-      await _client.from('document_product_aliases').update(payload).eq('id', id);
-      return;
+      await _client
+          .from('document_product_aliases')
+          .update(payload)
+          .eq('id', id);
+    } else {
+      await _client.from('document_product_aliases').insert(payload);
     }
 
-    await _client.from('document_product_aliases').insert(payload);
+    await _syncProductDteMappingCache(productId);
+  }
+
+  Future<void> saveLineMatchAlias({
+    required DocumentLineMatch match,
+    required DocumentProductCandidate product,
+    required String alias,
+    String? supplierId,
+    String? supplierName,
+    String? supplierCode,
+    String? method,
+    bool isPrimary = false,
+    List<DocumentProductPackSize> packSizes = const <DocumentProductPackSize>[],
+    List<DocumentProductTaxRule> impuestosAdicionales =
+        const <DocumentProductTaxRule>[],
+    List<DocumentProductOtherCost> otrosCostos =
+        const <DocumentProductOtherCost>[],
+  }) async {
+    final normalizedAlias = alias.trim();
+    if (normalizedAlias.isEmpty) {
+      throw StateError('El alias no puede quedar vacío.');
+    }
+    final ingestion = await getIngestionById(match.ingestionId);
+    final tenantId = await _tenantService.getTenantId();
+    if (tenantId == null) {
+      throw StateError('No se pudo obtener tenant_id.');
+    }
+    final effectiveSupplierId = supplierId ?? ingestion?.supplierId;
+    final effectiveSupplierName =
+        supplierName ?? ingestion?.displaySupplierName ?? product.supplierName;
+    final effectiveMethod = method?.trim().isNotEmpty == true
+        ? method!.trim()
+        : ingestion?.sourceType.name;
+
+    dynamic existingQuery = _client
+        .from('document_product_aliases')
+        .select()
+        .eq('tenant_id', tenantId)
+        .eq('product_id', product.id)
+        .eq('alias', normalizedAlias);
+    if (effectiveSupplierId != null && effectiveSupplierId.isNotEmpty) {
+      existingQuery = existingQuery.eq('supplier_id', effectiveSupplierId);
+    }
+    final existingRows = List<Map<String, dynamic>>.from(
+      (await existingQuery.limit(1)) as List,
+    );
+    final existing = existingRows.isEmpty ? null : existingRows.first;
+
+    await saveMappingAlias(
+      id: existing?['id']?.toString(),
+      productId: product.id,
+      supplierId: effectiveSupplierId,
+      supplierName:
+          existing?['supplier_name']?.toString() ?? effectiveSupplierName,
+      alias: normalizedAlias,
+      supplierCode: existing?['supplier_code']?.toString() ??
+          supplierCode ??
+          product.supplierCode,
+      method: existing?['method']?.toString() ?? effectiveMethod,
+      isPrimary: existing?['is_primary'] as bool? ?? isPrimary,
+      packSizes: packSizes,
+      impuestosAdicionales: impuestosAdicionales,
+      otrosCostos: otrosCostos,
+    );
   }
 
   Future<void> deleteMappingAlias(String id) async {
+    final existingRows = List<Map<String, dynamic>>.from(
+      (await _client
+          .from('document_product_aliases')
+          .select('product_id')
+          .eq('id', id)
+          .limit(1)) as List,
+    );
+    final productId = existingRows.isEmpty
+        ? null
+        : existingRows.first['product_id']?.toString();
     await _client.from('document_product_aliases').delete().eq('id', id);
+    if (productId != null && productId.isNotEmpty) {
+      await _syncProductDteMappingCache(productId);
+    }
   }
 
   Future<void> updateMappingProductCompat({
@@ -878,7 +1176,25 @@ class DocumentIntelligenceService {
     return DocumentLineMatch.fromJson(row);
   }
 
-  Future<DocumentLineMatch> createProductFromLineMatch(String matchId) async {
+  Future<DocumentLineMatch> reopenLineMatch(String matchId) async {
+    final row =
+        await _databaseService.update('document_line_matches', matchId, {
+      'matched_product_id': null,
+      'match_score': null,
+      'resolution_status': 'unmatched',
+      'resolution_notes': 'Match revertido manualmente',
+      'resolved_by': _client.auth.currentUser?.id,
+      'resolved_at': DateTime.now().toUtc().toIso8601String(),
+    });
+    return DocumentLineMatch.fromJson(row);
+  }
+
+  Future<DocumentLineMatch> createProductFromLineMatch(
+    String matchId, {
+    String? name,
+    String? sku,
+    String? supplierCode,
+  }) async {
     final rawMatch = await _databaseService.selectById(
       'document_line_matches',
       matchId,
@@ -908,12 +1224,14 @@ class DocumentIntelligenceService {
           'price',
         ]) ??
         0;
-    final sku =
-        'OCR-${DateTime.now().millisecondsSinceEpoch.toString().substring(5)}';
+    final resolvedName = (name ?? match.rawDescription).trim();
+    final resolvedSku = sku?.trim().isNotEmpty == true
+        ? sku!.trim()
+        : 'OCR-${DateTime.now().millisecondsSinceEpoch.toString().substring(5)}';
     final inserted = await _databaseService.insert('products', {
       'tenant_id': tenantId,
-      'name': match.rawDescription,
-      'sku': sku,
+      'name': resolvedName,
+      'sku': resolvedSku,
       'description':
           'Creado desde DTE + OCR: ${ingestion?.sourceFilename ?? match.ingestionId}',
       'price': cost,
@@ -922,9 +1240,33 @@ class DocumentIntelligenceService {
       'stock_quantity': 0,
       'supplier_id': ingestion?.supplierId,
       'supplier_name': ingestion?.displaySupplierName,
+      'supplier_code': supplierCode?.trim(),
       'purchase_treatment': 'inventory',
       'product_type': 'product',
       'is_active': true,
+      'dte_aliases': [
+        {
+          'name': match.rawDescription.trim(),
+          'supplierId': ingestion?.supplierId,
+          'supplier': ingestion?.displaySupplierName ?? '',
+          'supplierCode': supplierCode?.trim(),
+          'method': ingestion == null
+              ? ''
+              : _methodForSourceType(ingestion.sourceType).name,
+          'packSizes': const [
+            {'unitType': '', 'quantity': null, 'otrosCostos': []},
+          ],
+        },
+      ],
+      'dte_pack_sizes': const <Map<String, dynamic>>[],
+      'dte_match_key': _buildDteMatchKey([
+        resolvedName,
+        resolvedSku,
+        supplierCode,
+        ingestion?.displaySupplierName,
+        match.rawDescription,
+      ]),
+      'dte_mapping_enabled': true,
     });
 
     final product = DocumentProductCandidate.fromJson(inserted);
@@ -940,9 +1282,75 @@ class DocumentIntelligenceService {
     return DocumentLineMatch.fromJson(createdRow);
   }
 
+  Future<void> saveMatchAliasPackSizes({
+    required DocumentLineMatch match,
+    required DocumentProductCandidate product,
+    required List<DocumentProductPackSize> packSizes,
+  }) async {
+    final aliasName = match.rawDescription.trim();
+    if (aliasName.isEmpty) {
+      throw StateError('La linea no tiene alias para guardar UOM.');
+    }
+    final ingestion = await getIngestionById(match.ingestionId);
+    final tenantId = await _tenantService.getTenantId();
+    if (tenantId == null) {
+      throw StateError('No se pudo obtener tenant_id.');
+    }
+
+    dynamic existingQuery = _client
+        .from('document_product_aliases')
+        .select()
+        .eq('tenant_id', tenantId)
+        .eq('product_id', product.id)
+        .eq('alias', aliasName);
+    if (ingestion?.supplierId != null && ingestion!.supplierId!.isNotEmpty) {
+      existingQuery = existingQuery.eq('supplier_id', ingestion.supplierId!);
+    }
+    final existingRows = List<Map<String, dynamic>>.from(
+      (await existingQuery.limit(1)) as List,
+    );
+    final existing = existingRows.isEmpty ? null : existingRows.first;
+
+    final existingAlias = product.vendorNames
+        .where(
+          (alias) => alias.name.trim().toLowerCase() == aliasName.toLowerCase(),
+        )
+        .cast<DocumentProductVendorAlias?>()
+        .firstWhere(
+          (alias) => alias != null,
+          orElse: () => null,
+        );
+
+    await saveMappingAlias(
+      id: existing?['id']?.toString(),
+      productId: product.id,
+      supplierId: ingestion?.supplierId,
+      supplierName: existing?['supplier_name']?.toString() ??
+          existingAlias?.supplier ??
+          ingestion?.displaySupplierName,
+      alias: aliasName,
+      supplierCode: existing?['supplier_code']?.toString() ??
+          existingAlias?.supplierCode ??
+          product.supplierCode,
+      method: existing?['method']?.toString() ??
+          existingAlias?.method ??
+          (ingestion == null
+              ? null
+              : _methodForSourceType(ingestion.sourceType).name),
+      isPrimary:
+          existing?['is_primary'] as bool? ?? existingAlias?.isPrimary ?? false,
+      packSizes: packSizes,
+      impuestosAdicionales: existingAlias?.impuestosAdicionales ??
+          const <DocumentProductTaxRule>[],
+      otrosCostos:
+          existingAlias?.otrosCostos ?? const <DocumentProductOtherCost>[],
+    );
+  }
+
   Future<DocumentPurchaseDraftResult> createPurchaseDraftFromIngestion(
     String ingestionId,
   ) async {
+    await buildErpOutputForIngestion(ingestionId);
     final ingestion = await getIngestionById(ingestionId);
     if (ingestion == null) throw StateError('No se encontro la ingesta.');
     if (ingestion.linkedPurchaseInvoiceId != null) {
@@ -1070,6 +1478,235 @@ class DocumentIntelligenceService {
     );
   }
 
+  Future<DocumentIngestion> buildErpOutputForIngestion(
+    String ingestionId,
+  ) async {
+    final ingestion = await getIngestionById(ingestionId);
+    if (ingestion == null) throw StateError('No se encontro la ingesta.');
+
+    if (ingestion.supplierId == null) {
+      return ingestion;
+    }
+
+    final supplierConfig = await getActiveSupplierConfig(
+      supplierId: ingestion.supplierId!,
+      erpId: ingestion.erpId,
+      method: _methodForSourceType(ingestion.sourceType),
+    );
+    if (supplierConfig == null) return ingestion;
+
+    final template = DocumentTemplateConfig.fromJson(
+      supplierConfig.configJson,
+    );
+
+    var invoiceRows = ingestion.lines
+        .map((row) => Map<String, dynamic>.from(row))
+        .toList(growable: false);
+    invoiceRows = _applyRowFilters(invoiceRows, template.rowFilters);
+    final variableRows = await _applyVariables(
+      invoiceRows,
+      template.variables,
+      template,
+    );
+
+    final matches = await listLineMatchesForIngestion(ingestionId);
+    final matchesByLine = {
+      for (final match in matches) match.lineIndex: match,
+    };
+    final matchedProductIds = matches
+        .map((match) => match.matchedProductId)
+        .whereType<String>()
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    final productsById = await _loadProductsById(matchedProductIds);
+
+    final mappingRows = <Map<String, dynamic>>[];
+    for (var index = 0; index < invoiceRows.length; index++) {
+      final match = matchesByLine[index];
+      final product = match?.matchedProductId == null
+          ? null
+          : productsById[match!.matchedProductId];
+      mappingRows.add(
+        _buildMappingProductContext(
+          product: product,
+          match: match,
+          invoiceRow: invoiceRows[index],
+          variableRow: index < variableRows.length
+              ? variableRows[index]
+              : invoiceRows[index],
+          template: template,
+          defaultSupplierName: ingestion.displaySupplierName,
+          defaultMethod: _methodForSourceType(ingestion.sourceType).name,
+        ),
+      );
+    }
+
+    final erpOutput = _buildCanonicalErpOutputRows(
+      invoiceRows: invoiceRows,
+      mappingRows: mappingRows,
+      variableRows: variableRows,
+      template: template,
+    );
+
+    final normalized = Map<String, dynamic>.from(ingestion.normalizedPayload);
+    normalized['erp_output'] = erpOutput;
+    normalized['erp_output_built_at'] =
+        DateTime.now().toUtc().toIso8601String();
+    normalized['erp_output_source'] = 'post_matching';
+
+    final row = await _databaseService.update(
+      'document_ingestions',
+      ingestionId,
+      {
+        'normalized_payload': normalized,
+        'status': DocumentIngestionStatus.reviewed.name,
+      },
+    );
+    return DocumentIngestion.fromJson(row);
+  }
+
+  List<Map<String, dynamic>> _buildCanonicalErpOutputRows({
+    required List<Map<String, dynamic>> invoiceRows,
+    required List<Map<String, dynamic>> mappingRows,
+    required List<Map<String, dynamic>> variableRows,
+    required DocumentTemplateConfig template,
+  }) {
+    final defaultRows = <Map<String, dynamic>>[];
+    for (var index = 0; index < invoiceRows.length; index++) {
+      final mappingRow =
+          index < mappingRows.length ? mappingRows[index] : const {};
+
+      defaultRows.add({
+        'SKU': _cleanText(mappingRow['sku'] ?? mappingRow['SKU']),
+        'Nombre Interno': _cleanText(
+          mappingRow['name'] ??
+              mappingRow['Nombre Interno'] ??
+              mappingRow['nombre_interno'],
+        ),
+        'Cantidad': null,
+        'Costo Unitario': null,
+      });
+    }
+
+    final canonicalMappings = <DocumentColumnMapping>[];
+    final seen = <String>{};
+    for (final mapping in template.columnMappings) {
+      final canonical = _canonicalErpColumn(mapping.erpColumn);
+      if (canonical == null || !seen.add(canonical)) continue;
+      canonicalMappings.add(DocumentColumnMapping(
+        erpColumn: canonical,
+        type: mapping.type,
+        invoiceColumn: mapping.invoiceColumn,
+        mappingColumn: mapping.mappingColumn,
+        variableName: mapping.variableName,
+        formula: mapping.formula,
+        decimals: mapping.decimals,
+      ));
+    }
+    if (canonicalMappings.isEmpty) return defaultRows;
+
+    final overrideRows = _extractionEngine.buildOutputRows(
+      rows: invoiceRows,
+      template: DocumentTemplateConfig(
+        name: template.name,
+        fields: template.fields,
+        showTable: template.showTable,
+        columnOrder: template.columnOrder,
+        postPrompt: template.postPrompt,
+        columnConfig: template.columnConfig,
+        rowFilters: const <DocumentRowFilter>[],
+        matchingSource: template.matchingSource,
+        uomSource: template.uomSource,
+        thousandsSeparator: template.thousandsSeparator,
+        decimalSeparator: template.decimalSeparator,
+        variables: template.variables,
+        columnMappings: canonicalMappings,
+        totalValueColumns: template.totalValueColumns,
+        matchingConfig: template.matchingConfig,
+      ),
+      mappingRows: mappingRows,
+      variableRows: variableRows,
+    );
+
+    return defaultRows.asMap().entries.map((entry) {
+      final index = entry.key;
+      final row = Map<String, dynamic>.from(entry.value);
+      final overrides =
+          index < overrideRows.length ? overrideRows[index] : const {};
+      for (final column in _canonicalErpColumns) {
+        final value = overrides[column];
+        if (_hasUsableOutputValue(value)) row[column] = value;
+      }
+      return row;
+    }).toList(growable: false);
+  }
+
+  static const List<String> _canonicalErpColumns = [
+    'SKU',
+    'Nombre Interno',
+    'Cantidad',
+    'Costo Unitario',
+  ];
+
+  String? _canonicalErpColumn(String value) {
+    final normalized = _normalizeOutputColumnKey(value);
+    if (normalized == 'sku' ||
+        normalized == 'codigo' ||
+        normalized == 'productsku') {
+      return 'SKU';
+    }
+    if (normalized == 'nombreinterno' ||
+        normalized == 'internalname' ||
+        normalized == 'itemname' ||
+        normalized == 'name' ||
+        normalized == 'nombre' ||
+        normalized == 'productname' ||
+        normalized == 'producto') {
+      return 'Nombre Interno';
+    }
+    if (normalized == 'cantidad' ||
+        normalized == 'quantity' ||
+        normalized == 'qty') {
+      return 'Cantidad';
+    }
+    if (normalized == 'costounitario' ||
+        normalized == 'unitcost' ||
+        normalized == 'unitprice' ||
+        normalized == 'purchasecost' ||
+        normalized == 'preciounitario' ||
+        normalized == 'precio') {
+      return 'Costo Unitario';
+    }
+    return null;
+  }
+
+  String _normalizeOutputColumnKey(String value) {
+    const accents = {
+      'á': 'a',
+      'é': 'e',
+      'í': 'i',
+      'ó': 'o',
+      'ú': 'u',
+      'ñ': 'n',
+    };
+    var text = value.trim().toLowerCase();
+    accents.forEach((from, to) {
+      text = text.replaceAll(from, to);
+    });
+    return text.replaceAll(RegExp(r'[^a-z0-9]'), '');
+  }
+
+  bool _hasUsableOutputValue(dynamic value) {
+    if (value == null) return false;
+    if (value is String) {
+      final trimmed = value.trim();
+      return trimmed.isNotEmpty && !trimmed.startsWith('#');
+    }
+    if (value is num) return !value.isNaN && value.isFinite;
+    return true;
+  }
+
   Future<DocumentIngestion> createAndAnalyzeDocument({
     required Uint8List bytes,
     required String filename,
@@ -1077,11 +1714,13 @@ class DocumentIntelligenceService {
     String? supplierId,
     String? erpId,
     String? supplierName,
+    bool refreshMatches = false,
   }) async {
     try {
+      final stopwatch = Stopwatch()..start();
       final sourceType = _resolveSourceType(filename, mimeType);
       final method = _methodForSourceType(sourceType);
-      final supplierConfig = supplierId == null || erpId == null || erpId.isEmpty
+      final supplierConfig = supplierId == null
           ? null
           : await getActiveSupplierConfig(
               supplierId: supplierId,
@@ -1092,17 +1731,25 @@ class DocumentIntelligenceService {
           ? null
           : DocumentTemplateConfig.fromJson(supplierConfig.configJson);
 
-      final draftRow = await _databaseService.insert('document_ingestions', {
+      final draftPayload = <String, dynamic>{
         'source_type': sourceType.name,
         'status': DocumentIngestionStatus.draft.name,
         'supplier_id': supplierId,
-        'erp_id': erpId,
         'supplier_name': supplierName,
-        'extraction_config_id': supplierConfig?.id,
         'source_filename': filename,
         'source_mime_type': mimeType,
         'analysis_model': geminiModel,
-      });
+      };
+      if (erpId != null && erpId.isNotEmpty) {
+        draftPayload['erp_id'] = erpId;
+      }
+      if (supplierConfig?.id != null) {
+        draftPayload['extraction_config_id'] = supplierConfig!.id;
+      }
+      final draftRow = await _databaseService.insert(
+        'document_ingestions',
+        draftPayload,
+      );
 
       final ingestionId = draftRow['id'] as String;
 
@@ -1135,6 +1782,7 @@ class DocumentIntelligenceService {
       }
 
       try {
+        final geminiStopwatch = Stopwatch()..start();
         final analysis = await _analyzeWithGemini(
           bytes: bytes,
           filename: filename,
@@ -1142,8 +1790,15 @@ class DocumentIntelligenceService {
           sourceType: sourceType,
           template: template,
         );
+        debugPrint(
+          '[DocumentIntelligence] Gemini OCR ${geminiStopwatch.elapsedMilliseconds}ms',
+        );
 
+        final templateStopwatch = Stopwatch()..start();
         final normalized = await _applyTemplateToAnalysis(analysis, template);
+        debugPrint(
+          '[DocumentIntelligence] Template transform ${templateStopwatch.elapsedMilliseconds}ms',
+        );
         final header = _coerceMap(normalized['header']);
         final lines = _coerceListOfMaps(normalized['lines']);
         final supplierNameFromAnalysis =
@@ -1175,12 +1830,22 @@ class DocumentIntelligenceService {
           },
         );
 
-        await _replaceLineMatches(
-          ingestionId: ingestionId,
-          lines: lines,
-          supplierId: supplierId,
-          method: method,
-          template: template,
+        if (refreshMatches) {
+          final matchingStopwatch = Stopwatch()..start();
+          await _replaceLineMatches(
+            ingestionId: ingestionId,
+            lines: lines,
+            supplierId: supplierId,
+            method: method,
+            template: template,
+          );
+          debugPrint(
+            '[DocumentIntelligence] Initial matching ${matchingStopwatch.elapsedMilliseconds}ms',
+          );
+        }
+
+        debugPrint(
+          '[DocumentIntelligence] Full analyze ${stopwatch.elapsedMilliseconds}ms',
         );
 
         return DocumentIngestion.fromJson(updatedRow);
@@ -1199,6 +1864,78 @@ class DocumentIntelligenceService {
     } on PostgrestException catch (error) {
       throw StateError(_friendlySchemaError(error));
     }
+  }
+
+  Future<void> refreshLineMatchesForIngestion(String ingestionId) async {
+    final ingestion = await getIngestionById(ingestionId);
+    if (ingestion == null) throw StateError('No se encontro la ingesta.');
+
+    SupplierDocumentConfig? supplierConfig;
+    if (ingestion.supplierId != null) {
+      supplierConfig = await getActiveSupplierConfig(
+        supplierId: ingestion.supplierId!,
+        erpId: ingestion.erpId,
+        method: _methodForSourceType(ingestion.sourceType),
+      );
+    }
+    final template = supplierConfig == null
+        ? null
+        : DocumentTemplateConfig.fromJson(supplierConfig.configJson);
+    final stopwatch = Stopwatch()..start();
+    await _replaceLineMatches(
+      ingestionId: ingestionId,
+      lines: ingestion.lines,
+      supplierId: ingestion.supplierId,
+      method: _methodForSourceType(ingestion.sourceType),
+      template: template,
+    );
+    debugPrint(
+      '[DocumentIntelligence] Deferred matching ${stopwatch.elapsedMilliseconds}ms',
+    );
+  }
+
+  Future<DocumentIngestion> updateIngestionLines({
+    required String ingestionId,
+    required List<Map<String, dynamic>> lines,
+  }) async {
+    final ingestion = await getIngestionById(ingestionId);
+    if (ingestion == null) throw StateError('No se encontro la ingesta.');
+
+    final normalized = Map<String, dynamic>.from(ingestion.normalizedPayload);
+    final columns = _collectColumns(lines);
+    normalized['lines'] = lines;
+    normalized['table'] = {
+      'headers': columns,
+      'rows': lines
+          .map(
+            (line) =>
+                columns.map((column) => line[column]).toList(growable: false),
+          )
+          .toList(growable: false),
+    };
+    normalized['erp_output'] = const <Map<String, dynamic>>[];
+    normalized['erp_output_source'] = 'pending_matching';
+
+    final row = await _databaseService.update(
+      'document_ingestions',
+      ingestionId,
+      {
+        'normalized_payload': normalized,
+        'line_count': lines.length,
+      },
+    );
+    try {
+      await _databaseService.deleteWhere(
+        'document_line_matches',
+        'ingestion_id',
+        ingestionId,
+      );
+    } catch (error) {
+      debugPrint(
+        '[DocumentIntelligence] Could not clear stale matches: $error',
+      );
+    }
+    return DocumentIngestion.fromJson(row);
   }
 
   Future<String> _uploadSourceFile({
@@ -1221,6 +1958,12 @@ class DocumentIntelligenceService {
         );
 
     return objectPath;
+  }
+
+  Future<String?> createSourceFileSignedUrl(DocumentIngestion ingestion) async {
+    final path = ingestion.storagePath?.trim();
+    if (path == null || path.isEmpty) return null;
+    return _client.storage.from(storageBucket).createSignedUrl(path, 3600);
   }
 
   Future<Map<String, dynamic>> _analyzeWithGemini({
@@ -1449,9 +2192,7 @@ ${jsonEncode(lines)}
     );
 
     SupplierDocumentConfig? supplierConfig;
-    if (ingestion.supplierId != null &&
-        ingestion.erpId != null &&
-        ingestion.erpId!.isNotEmpty) {
+    if (ingestion.supplierId != null) {
       supplierConfig = await getActiveSupplierConfig(
         supplierId: ingestion.supplierId!,
         erpId: ingestion.erpId,
@@ -1483,15 +2224,18 @@ ${jsonEncode(lines)}
       DocumentIngestionSourceType.xml => 'XML/DTE chileno',
     };
     final templateText = template == null
-        ? 'No hay plantilla guardada. Descubre encabezado y tabla dinamicamente.'
+        ? 'No hay plantilla guardada. Descubre encabezado y tabla de items dinamicamente.'
         : '''
 Plantilla guardada:
 ${jsonEncode(template.toJson())}
 
 Reglas de plantilla:
 - extrae los campos de "fields" al objeto header usando key/label
-- si "show_table" es true, extrae la tabla principal de items
-- si "column_config.columns" existe, usa originalName/newName como guia pero descubre columnas nuevas si aparecen
+- si "show_table" es true, extrae la tabla principal de items como columnas visibles
+- columnas esperadas para "lines": ${_configuredInvoiceColumns(template).join(', ')}
+- usa esas columnas EXACTAS y en ese orden cuando sea posible
+- si una columna no tiene valor para una fila, usa string vacio; no muevas valores a otra columna
+- si aparece una columna nueva importante, agregala al final
 - aplica "post_prompt" como instruccion extra
 - para variables con method "ai", extrae el valor por linea si corresponde y agregalo a la linea con el nombre de variable
 - no apliques row_filters; el ERP los aplicara despues para evitar perder datos antes de guardar raw_payload
@@ -1502,14 +2246,20 @@ Analiza este $sourceLabel y devuelve SOLO JSON valido.
 
 Objetivo:
 - extraer encabezado del documento
-- extraer lineas de detalle
-- normalizar todo para compras del ERP
+- extraer la tabla visible de lineas de detalle
+- dejar la tabla lista para revisar como en Test-2
 
 Reglas:
 - responde SOLO JSON, sin markdown, sin comentario extra
 - usa null cuando un dato no exista
 - no inventes SKU ni proveedores
-- para montos usa numeros, no strings
+- conserva los nombres de columnas visibles/configuradas
+- cada objeto dentro de "lines" es UNA FILA de la tabla visible
+- no devuelvas un JSON anidado confuso dentro de cada fila
+- no mezcles encabezado con lineas
+- no saltes, unas, ni reordenes columnas; si no hay valor, usa string vacio
+- lee cada columna de arriba hacia abajo y luego arma las filas
+- para montos puedes usar numeros o texto tal como aparece si contiene separadores chilenos
 - para fecha usa formato YYYY-MM-DD cuando exista
 - para currency usa "CLP" si el documento es chileno y no indica otra moneda
 - si hay varias tablas, usa la tabla de items comprados
@@ -1547,6 +2297,31 @@ Forma exacta:
 ''';
   }
 
+  List<String> _configuredInvoiceColumns(DocumentTemplateConfig? template) {
+    if (template == null) return const <String>[];
+    final fromOrder = template.columnOrder
+        .where((column) => column.trim().isNotEmpty)
+        .toList(growable: false);
+    if (fromOrder.isNotEmpty) return fromOrder;
+
+    final fromColumnConfig = template.columnConfig.columns
+        .where((column) => column.selected)
+        .map((column) => column.newName.trim().isNotEmpty
+            ? column.newName
+            : column.originalName)
+        .where((column) => column.trim().isNotEmpty)
+        .toList(growable: false);
+    if (fromColumnConfig.isNotEmpty) return fromColumnConfig;
+
+    final fromMappings = template.columnMappings
+        .where((mapping) => mapping.type == 'invoice')
+        .map((mapping) => mapping.invoiceColumn ?? '')
+        .where((column) => column.trim().isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    return fromMappings;
+  }
+
   Future<Map<String, dynamic>> _applyTemplateToAnalysis(
     Map<String, dynamic> analysis,
     DocumentTemplateConfig? template,
@@ -1561,13 +2336,6 @@ Forma exacta:
     }
 
     final discoveredColumns = _collectColumns(lines);
-    final erpOutput = template == null
-        ? const <Map<String, dynamic>>[]
-        : _extractionEngine.buildOutputRows(
-            rows: lines,
-            template: template,
-          );
-
     return {
       'header': header,
       'lines': lines,
@@ -1581,7 +2349,8 @@ Forma exacta:
             )
             .toList(growable: false),
       },
-      'erp_output': erpOutput,
+      'erp_output': const <Map<String, dynamic>>[],
+      'erp_output_source': 'pending_matching',
       if (template != null) 'template': template.toJson(),
     };
   }
@@ -1690,7 +2459,7 @@ Forma exacta:
 
   Future<bool> _shouldAutoSaveAlias(DocumentLineMatch match) async {
     final ingestion = await getIngestionById(match.ingestionId);
-    if (ingestion == null || ingestion.supplierId == null || ingestion.erpId == null) {
+    if (ingestion == null || ingestion.supplierId == null) {
       final config = await getMatchingConfig();
       return config.autoSaveAliasOnManualConfirm;
     }
@@ -1780,10 +2549,11 @@ Forma exacta:
     String? supplierId,
     required SupplierDocumentMethod method,
   }) async {
-    final productRows = await _databaseService.select('products', fetchAll: true);
+    final productRows =
+        await _databaseService.select('products', fetchAll: true);
     final products = productRows
         .map(DocumentProductCandidate.fromJson)
-        .where((product) => product.id.isNotEmpty)
+        .where((product) => product.id.isNotEmpty && product.dteMappingEnabled)
         .toList(growable: false);
 
     dynamic aliasQuery = _client.from('document_product_aliases').select();
@@ -1794,7 +2564,9 @@ Forma exacta:
       (await aliasQuery) as List,
     ).where((row) {
       final aliasMethod = row['method']?.toString();
-      return aliasMethod == null || aliasMethod.isEmpty || aliasMethod == method.name;
+      return aliasMethod == null ||
+          aliasMethod.isEmpty ||
+          aliasMethod == method.name;
     }).toList(growable: false);
 
     final aliasesByProduct = <String, List<_DocumentProductAlias>>{};
@@ -1805,8 +2577,8 @@ Forma exacta:
     }) {
       final normalized = aliasValue.trim();
       if (productId.isEmpty || normalized.isEmpty) return;
-      final entries =
-          aliasesByProduct.putIfAbsent(productId, () => <_DocumentProductAlias>[]);
+      final entries = aliasesByProduct.putIfAbsent(
+          productId, () => <_DocumentProductAlias>[]);
       final exists = entries.any(
         (entry) => entry.alias.toLowerCase() == normalized.toLowerCase(),
       );
@@ -1855,6 +2627,9 @@ Forma exacta:
     DocumentLineMatch? persistedMatch,
   }) {
     final candidates = <DocumentMatchCandidate>[];
+    final productsById = <String, DocumentProductCandidate>{
+      for (final product in context.products) product.id: product,
+    };
 
     for (final product in context.products) {
       DocumentMatchCandidate? best;
@@ -1866,13 +2641,7 @@ Forma exacta:
           config: config,
         );
         best = DocumentMatchCandidate(
-          product: DocumentProductCandidate(
-            id: product.id,
-            name: product.name,
-            sku: product.sku,
-            cost: product.cost,
-            supplierName: product.supplierName,
-            purchaseTreatment: product.purchaseTreatment,
+          product: product.copyWith(
             matchLabel: product.name,
             matchSource: 'product_name',
           ),
@@ -1895,13 +2664,7 @@ Forma exacta:
           );
           if (best == null || score.score > best.score) {
             best = DocumentMatchCandidate(
-              product: DocumentProductCandidate(
-                id: product.id,
-                name: product.name,
-                sku: product.sku,
-                cost: product.cost,
-                supplierName: product.supplierName,
-                purchaseTreatment: product.purchaseTreatment,
+              product: product.copyWith(
                 matchLabel: alias.alias,
                 matchSource: 'vendor_alias',
               ),
@@ -1945,7 +2708,8 @@ Forma exacta:
           ingestionId: '',
           lineIndex: 0,
           rawDescription: description,
-          resolutionStatus: decision.decision == 'auto' ? 'matched' : 'unmatched',
+          resolutionStatus:
+              decision.decision == 'auto' ? 'matched' : 'unmatched',
           candidateProductIds:
               limited.map((candidate) => candidate.product.id).toList(),
           matchedProductId:
@@ -1958,6 +2722,9 @@ Forma exacta:
       candidates: limited,
       decision: decision.decision,
       gap: decision.gap,
+      matchedProduct: match.matchedProductId == null
+          ? null
+          : productsById[match.matchedProductId!],
     );
   }
 
@@ -1998,8 +2765,8 @@ Forma exacta:
       if (ingestion?.supplierId != null && ingestion!.supplierId!.isNotEmpty) {
         existingQuery = existingQuery.eq('supplier_id', ingestion.supplierId!);
       }
-      final existingRows =
-          List<Map<String, dynamic>>.from((await existingQuery.limit(1)) as List);
+      final existingRows = List<Map<String, dynamic>>.from(
+          (await existingQuery.limit(1)) as List);
       final existing = existingRows.isEmpty ? null : existingRows.first;
 
       await _client.from('document_product_aliases').upsert({
@@ -2020,8 +2787,8 @@ Forma exacta:
                 'otrosCostos': <Map<String, dynamic>>[],
               },
             ],
-        'impuestos_adicionales':
-            existing?['impuestos_adicionales'] ?? const <Map<String, dynamic>>[],
+        'impuestos_adicionales': existing?['impuestos_adicionales'] ??
+            const <Map<String, dynamic>>[],
         'otros_costos':
             existing?['otros_costos'] ?? const <Map<String, dynamic>>[],
         'alias_payload': {
@@ -2030,8 +2797,8 @@ Forma exacta:
           'method': ingestion == null
               ? ''
               : _methodForSourceType(ingestion.sourceType).name,
-          'impuestosAdicionales':
-              existing?['impuestos_adicionales'] ?? const <Map<String, dynamic>>[],
+          'impuestosAdicionales': existing?['impuestos_adicionales'] ??
+              const <Map<String, dynamic>>[],
           'packSizes': existing?['pack_sizes'] ??
               const <Map<String, dynamic>>[
                 <String, dynamic>{
@@ -2047,9 +2814,234 @@ Forma exacta:
         'source': 'manual_match',
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       }, onConflict: 'tenant_id,supplier_id,product_id,alias');
+      await _syncProductDteMappingCache(product.id);
     } catch (error) {
       debugPrint('⚠️ [DocumentIntelligence] Alias save skipped: $error');
     }
+  }
+
+  Future<void> _syncProductDteMappingCache(String productId) async {
+    if (productId.isEmpty) return;
+    final product = await _databaseService.selectById('products', productId);
+    if (product == null) return;
+
+    final aliasRows = List<Map<String, dynamic>>.from(
+      (await _client
+          .from('document_product_aliases')
+          .select()
+          .eq('product_id', productId)
+          .eq('alias_type', 'vendor_name')) as List,
+    );
+
+    final existingAliases = product['dte_aliases'] is List
+        ? List<Map<String, dynamic>>.from(
+            (product['dte_aliases'] as List)
+                .whereType<Map>()
+                .map((item) => Map<String, dynamic>.from(item)),
+          )
+        : <Map<String, dynamic>>[];
+
+    final dteAliases = <Map<String, dynamic>>[];
+    final aliasKeys = <String>{};
+    void addAlias(Map<String, dynamic> alias) {
+      final name = alias['name']?.toString().trim() ??
+          alias['alias']?.toString().trim() ??
+          '';
+      if (name.isEmpty) return;
+      final key = [
+        _normalizeDteKey(name),
+        alias['supplierId']?.toString() ??
+            alias['supplier_id']?.toString() ??
+            '',
+        alias['supplier']?.toString().toLowerCase() ??
+            alias['supplier_name']?.toString().toLowerCase() ??
+            '',
+        alias['method']?.toString().toLowerCase() ?? '',
+      ].join('|');
+      if (!aliasKeys.add(key)) return;
+      dteAliases.add({
+        'id': alias['id']?.toString(),
+        'name': name,
+        'supplierId':
+            alias['supplierId']?.toString() ?? alias['supplier_id']?.toString(),
+        'supplier':
+            alias['supplier']?.toString() ?? alias['supplier_name']?.toString(),
+        'supplierCode': alias['supplierCode']?.toString() ??
+            alias['supplier_code']?.toString(),
+        'method': alias['method']?.toString() ?? '',
+        'isPrimary': alias['isPrimary'] as bool? ??
+            alias['is_primary'] as bool? ??
+            false,
+        'packSizes': alias['packSizes'] ?? alias['pack_sizes'] ?? const [],
+      }..removeWhere((_, value) => value == null));
+    }
+
+    for (final alias in existingAliases) {
+      addAlias(alias);
+    }
+    for (final row in aliasRows) {
+      final payload = row['alias_payload'];
+      if (payload is Map) {
+        addAlias(Map<String, dynamic>.from(payload));
+      } else {
+        addAlias(row);
+      }
+    }
+
+    final dtePackSizes = <Map<String, dynamic>>[];
+    for (final alias in dteAliases) {
+      final name = alias['name']?.toString() ?? '';
+      final packSizes = alias['packSizes'];
+      if (packSizes is! List) continue;
+      for (final packSize in packSizes.whereType<Map>()) {
+        dtePackSizes.add({
+          'alias': name,
+          ...Map<String, dynamic>.from(packSize),
+        });
+      }
+    }
+
+    await _databaseService.update('products', productId, {
+      'dte_aliases': dteAliases,
+      'dte_pack_sizes': dtePackSizes,
+      'dte_match_key': _buildDteMatchKey([
+        product['name'],
+        product['sku'],
+        product['barcode'],
+        product['supplier_code'],
+        product['supplier_name'],
+        ...dteAliases.map((alias) => alias['name']),
+      ]),
+    });
+  }
+
+  static String _buildDteMatchKey(Iterable<Object?> values) {
+    return values
+        .where((value) => value != null)
+        .map((value) => _normalizeDteKey(value.toString()))
+        .where((value) => value.isNotEmpty)
+        .join(' ');
+  }
+
+  static String _normalizeDteKey(String value) =>
+      value.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+
+  Map<String, dynamic> _buildMappingProductContext({
+    required Map<String, dynamic>? product,
+    required DocumentLineMatch? match,
+    required Map<String, dynamic> invoiceRow,
+    required Map<String, dynamic> variableRow,
+    required DocumentTemplateConfig template,
+    required String defaultSupplierName,
+    required String defaultMethod,
+  }) {
+    final mapping = <String, dynamic>{
+      'vendorSupplier': defaultSupplierName,
+      'vendorMethod': defaultMethod,
+    };
+    if (product == null) return mapping;
+
+    mapping.addAll(product);
+
+    final configuredColumns = template.columnConfig.columns
+        .where((column) => column.selected)
+        .toList(growable: false);
+    for (final column in configuredColumns) {
+      final key = column.newName.trim().isNotEmpty
+          ? column.newName
+          : column.originalName;
+      if (product.containsKey(column.originalName)) {
+        mapping[key] = product[column.originalName];
+      } else if (product.containsKey(key)) {
+        mapping[key] = product[key];
+      }
+    }
+
+    final aliases = _parseProductAliases(product);
+    final matchedAlias = _findMatchedAlias(
+      aliases,
+      match?.rawDescription ?? '',
+    );
+    if (matchedAlias != null) {
+      mapping['vendorName'] = matchedAlias.name;
+      mapping['vendorSupplier'] = matchedAlias.supplier.trim().isEmpty
+          ? defaultSupplierName
+          : matchedAlias.supplier;
+      mapping['vendorMethod'] = matchedAlias.method.trim().isEmpty
+          ? defaultMethod
+          : matchedAlias.method;
+      mapping['vendorUoM'] = _resolveUomValue(
+        invoiceRow: invoiceRow,
+        variableRow: variableRow,
+        template: template,
+      );
+      mapping['vendorPackSize'] = _resolveVendorPackSize(
+        alias: matchedAlias,
+        uomValue: mapping['vendorUoM']?.toString() ?? '',
+        hasConfiguredUom: template.uomSource.invoiceColumn != null ||
+            template.uomSource.variable != null,
+      );
+      for (final packSize in matchedAlias.packSizes) {
+        if (packSize.unitType.trim().isNotEmpty) {
+          mapping['vendorPackSize_${packSize.unitType}'] = packSize.quantity;
+        }
+      }
+    }
+
+    return mapping;
+  }
+
+  List<DocumentProductVendorAlias> _parseProductAliases(
+    Map<String, dynamic> product,
+  ) {
+    final candidate = DocumentProductCandidate.fromJson(product);
+    return candidate.vendorNames;
+  }
+
+  DocumentProductVendorAlias? _findMatchedAlias(
+    List<DocumentProductVendorAlias> aliases,
+    String invoiceName,
+  ) {
+    final target = _normalizeDteKey(invoiceName);
+    if (target.isEmpty) return null;
+    for (final alias in aliases) {
+      if (_normalizeDteKey(alias.name) == target) return alias;
+    }
+    return aliases.isEmpty ? null : aliases.first;
+  }
+
+  String _resolveUomValue({
+    required Map<String, dynamic> invoiceRow,
+    required Map<String, dynamic> variableRow,
+    required DocumentTemplateConfig template,
+  }) {
+    final invoiceColumn = template.uomSource.invoiceColumn;
+    if (invoiceColumn != null && invoiceColumn.trim().isNotEmpty) {
+      return invoiceRow[invoiceColumn]?.toString() ?? '';
+    }
+    final variable = template.uomSource.variable;
+    if (variable != null && variable.trim().isNotEmpty) {
+      return variableRow[variable]?.toString() ?? '';
+    }
+    return '';
+  }
+
+  double? _resolveVendorPackSize({
+    required DocumentProductVendorAlias alias,
+    required String uomValue,
+    required bool hasConfiguredUom,
+  }) {
+    if (alias.packSizes.isEmpty) return hasConfiguredUom ? null : 1;
+    if (hasConfiguredUom && uomValue.trim().isNotEmpty) {
+      final target = uomValue.trim().toLowerCase();
+      for (final packSize in alias.packSizes) {
+        if (packSize.unitType.trim().toLowerCase() == target) {
+          return packSize.quantity;
+        }
+      }
+      return null;
+    }
+    return alias.packSizes.first.quantity ?? 1;
   }
 
   Future<Map<String, Map<String, dynamic>>> _loadProductsById(

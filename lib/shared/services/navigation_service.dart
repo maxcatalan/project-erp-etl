@@ -14,6 +14,7 @@ const List<String> defaultModuleOrder = [
   'inventory',
   'sales',
   'purchases',
+  'document_intelligence',
   'pos',
   'hr',
   'tools',

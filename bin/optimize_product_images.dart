@@ -19,7 +19,7 @@ import 'package:image/image.dart' as img;
 import 'package:supabase/supabase.dart';
 
 // Configuration
-const supabaseUrl = 'https://xzdvtzdqjeyqxnkqprtf.supabase.co';
+const _defaultSupabaseUrl = 'https://lxdizhynpuudgotrghqo.supabase.co';
 const storageBucket = 'vinabike-assets';
 
 // Optimization settings
@@ -53,6 +53,25 @@ String _getServiceRoleKey() {
   );
 }
 
+String _getSupabaseUrl() {
+  final envUrl = Platform.environment['SUPABASE_URL'];
+  if (envUrl != null && envUrl.isNotEmpty) {
+    return envUrl;
+  }
+
+  final envFile = File('.env');
+  if (envFile.existsSync()) {
+    final lines = envFile.readAsLinesSync();
+    for (final line in lines) {
+      if (line.startsWith('SUPABASE_URL=')) {
+        return line.substring('SUPABASE_URL='.length).trim();
+      }
+    }
+  }
+
+  return _defaultSupabaseUrl;
+}
+
 void main(List<String> args) async {
   final dryRun = args.contains('--dry-run');
   final limitIndex = args.indexOf('--limit');
@@ -68,6 +87,7 @@ void main(List<String> args) async {
 
   // Initialize Supabase with service role key (bypasses RLS)
   final serviceRoleKey = _getServiceRoleKey();
+  final supabaseUrl = _getSupabaseUrl();
   print('🔑 Using service role key for storage access');
   supabase = SupabaseClient(supabaseUrl, serviceRoleKey);
 

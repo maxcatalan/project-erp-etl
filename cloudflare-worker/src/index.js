@@ -8,8 +8,8 @@
  */
 
 // Configuration
-const SUPABASE_URL = 'https://xzdvtzdqjeyqxnkqprtf.supabase.co';
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh6ZHZ0emRxamV5cXhua3FwcnRmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjAwNjQyMzUsImV4cCI6MjA3NTY0MDIzNX0.q5OswWMx6C00dbSHlFSOKlv6BA6GKx36VtVSy8ohxAM';
+const DEFAULT_SUPABASE_URL = 'https://lxdizhynpuudgotrghqo.supabase.co';
+const DEFAULT_SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imx4ZGl6aHlucHV1ZGdvdHJnaHFvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY3OTY4ODcsImV4cCI6MjA5MjM3Mjg4N30.N0pT9qlZFU2T-2f8hZxLkakDEOw1rhadsRfslEuo0oE';
 
 // Cache TTL: Balance between performance and freshness
 // - 300s (5 min) = good cache hit ratio, 90% of visitors get fast response
@@ -18,8 +18,15 @@ const CACHE_TTL_SECONDS = 300; // 5 minutes
 
 // Allowed tenant IDs (security - only cache for known tenants)
 const ALLOWED_TENANTS = [
-    '5443b130-cc28-45af-a420-cd500b288890', // vinabike
+    // Add your tenant IDs here
 ];
+
+function getSupabaseConfig(env = {}) {
+    return {
+        url: env.SUPABASE_URL || DEFAULT_SUPABASE_URL,
+        anonKey: env.SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY,
+    };
+}
 
 export default {
     async fetch(request, env, ctx) {
@@ -33,7 +40,7 @@ export default {
 
         // Main endpoint: /cache/public-store-data
         if (url.pathname === '/cache/public-store-data' && request.method === 'POST') {
-            return handlePublicStoreData(request, ctx);
+            return handlePublicStoreData(request, env, ctx);
         }
 
         // Cache purge endpoint: /cache/purge
@@ -59,16 +66,17 @@ export default {
     // Cron trigger: Keep Supabase warm every 4 minutes
     async scheduled(event, env, ctx) {
         console.log('🔥 Warm-up cron triggered');
+        const { url, anonKey } = getSupabaseConfig(env);
 
         // Ping Supabase RPC for each allowed tenant to keep the function warm
         for (const tenantId of ALLOWED_TENANTS) {
             try {
-                const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/get_public_store_data`, {
+                const response = await fetch(`${url}/rest/v1/rpc/get_public_store_data`, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
-                        'apikey': SUPABASE_ANON_KEY,
-                        'Authorization': `Bearer ${SUPABASE_ANON_KEY}`
+                        'apikey': anonKey,
+                        'Authorization': `Bearer ${anonKey}`
                     },
                     body: JSON.stringify({ p_tenant_id: tenantId })
                 });
@@ -81,8 +89,9 @@ export default {
     }
 };
 
-async function handlePublicStoreData(request, ctx) {
+async function handlePublicStoreData(request, env, ctx) {
     try {
+        const { url, anonKey } = getSupabaseConfig(env);
         const body = await request.json();
         const tenantId = body.p_tenant_id;
 
@@ -95,7 +104,7 @@ async function handlePublicStoreData(request, ctx) {
         }
 
         // Create cache key
-        const cacheKey = new Request(`https://cache.vinabike.cl/public-store-data/${tenantId}`, {
+        const cacheKey = new Request(`https://cache.erp-app.internal/public-store-data/${tenantId}`, {
             method: 'GET'
         });
 
@@ -125,12 +134,12 @@ async function handlePublicStoreData(request, ctx) {
         // Cache MISS - fetch from Supabase
         console.log(`Cache MISS for tenant ${tenantId}, fetching from Supabase`);
 
-        const supabaseResponse = await fetch(`${SUPABASE_URL}/rest/v1/rpc/get_public_store_data`, {
+        const supabaseResponse = await fetch(`${url}/rest/v1/rpc/get_public_store_data`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'apikey': SUPABASE_ANON_KEY,
-                'Authorization': `Bearer ${SUPABASE_ANON_KEY}`
+                'apikey': anonKey,
+                'Authorization': `Bearer ${anonKey}`
             },
             body: JSON.stringify({ p_tenant_id: tenantId })
         });
@@ -211,7 +220,7 @@ async function handleCachePurge(request) {
         }
 
         // Delete from cache
-        const cacheKey = new Request(`https://cache.vinabike.cl/public-store-data/${tenantId}`, {
+        const cacheKey = new Request(`https://cache.erp-app.internal/public-store-data/${tenantId}`, {
             method: 'GET'
         });
 

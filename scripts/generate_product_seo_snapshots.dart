@@ -1,9 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-const String _documentedServiceRoleKey =
-    'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh6ZHZ0emRxamV5cXhua3FwcnRmIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc2MDA2NDIzNSwiZXhwIjoyMDc1NjQwMjM1fQ.SJowIXSQY4n1TMQysRojCTZKZILJ5x8Mr2XAN7HBMBo';
-
 /// Generates static HTML "SEO snapshots" for product routes.
 ///
 /// Why: Firebase Hosting is configured as an SPA (rewrite ** -> /index.html).
@@ -28,10 +25,13 @@ const String _documentedServiceRoleKey =
 ///     --store-url https://vinabike.cl
 void main(List<String> args) async {
   final parsed = _parseArgs(args);
+  final env = await _readDotEnv(File('.env'));
 
   final buildDirPath = parsed['build-dir'] ?? 'build/web_store';
-  final tenantId = parsed['tenant-id'];
-  final storeUrl = parsed['store-url'] ?? 'https://vinabike.cl';
+  final tenantId = parsed['tenant-id'] ?? _resolveEnvValue('TENANT_ID', env: env);
+  final storeUrl = parsed['store-url'] ??
+      _resolveEnvValue('STORE_URL', env: env) ??
+      'https://example.com';
   final productScope =
       (parsed['product-scope'] ?? 'merchant').trim().toLowerCase();
   final onlyMerchant = productScope != 'published';
@@ -53,10 +53,8 @@ void main(List<String> args) async {
     return;
   }
 
-  final env = await _readDotEnv(File('.env'));
   final serviceRoleKey =
-      _resolveEnvValue('SUPABASE_SERVICE_ROLE_KEY', env: env) ??
-          _documentedServiceRoleKey;
+      _resolveEnvValue('SUPABASE_SERVICE_ROLE_KEY', env: env) ?? '';
   if (serviceRoleKey.isEmpty) {
     stderr.writeln(
       '❌ SUPABASE_SERVICE_ROLE_KEY not found in environment or .env',
@@ -65,10 +63,12 @@ void main(List<String> args) async {
     return;
   }
 
-  final supabaseUrl =
-      _resolveEnvValue('SUPABASE_URL', env: env)?.isNotEmpty == true
-          ? _resolveEnvValue('SUPABASE_URL', env: env)!
-          : 'https://xzdvtzdqjeyqxnkqprtf.supabase.co';
+  final supabaseUrl = _resolveEnvValue('SUPABASE_URL', env: env) ?? '';
+  if (supabaseUrl.isEmpty) {
+    stderr.writeln('❌ SUPABASE_URL not found in environment or .env');
+    exitCode = 2;
+    return;
+  }
 
   final baseHtml = await baseIndexFile.readAsString();
 
@@ -80,7 +80,7 @@ void main(List<String> args) async {
 
   final storeName = _getSetting(settings, 'seo_business_name') ??
       _getSetting(settings, 'store_name') ??
-      'Vinabike';
+      'My Bike Shop';
 
   final titleTemplate = _getSetting(settings, 'seo_product_title_template') ??
       '{product_name} | $storeName';

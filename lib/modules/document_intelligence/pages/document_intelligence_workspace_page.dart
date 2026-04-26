@@ -21,6 +21,7 @@ class _DocumentIntelligenceHubPageState
   final DocumentIntelligenceService _service = DocumentIntelligenceService();
 
   bool _isLoading = true;
+  bool _isCheckingReadiness = false;
   String? _errorMessage;
   DocumentIntelligenceWorkspaceSummary? _summary;
 
@@ -28,6 +29,33 @@ class _DocumentIntelligenceHubPageState
   void initState() {
     super.initState();
     _load();
+  }
+
+  Future<void> _runPipelineTest() async {
+    setState(() {
+      _isCheckingReadiness = true;
+      _errorMessage = null;
+    });
+
+    try {
+      final checks = await _service.runReadinessChecks();
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => _ReadinessCheckDialog(checks: checks),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'No se pudo probar el pipeline: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isCheckingReadiness = false;
+        });
+      }
+    }
   }
 
   Future<void> _load() async {
@@ -58,73 +86,122 @@ class _DocumentIntelligenceHubPageState
 
   @override
   Widget build(BuildContext context) {
+    final summary = _summary;
+    final sourceReady = (summary?.productCount ?? 0) > 0;
+    final erpReady = sourceReady;
+    final vendorReady = (summary?.supplierCount ?? 0) > 0;
+    final configReady = (summary?.configCount ?? 0) > 0;
+    final ingestionReady = (summary?.ingestionCount ?? 0) > 0;
+    final matchingReady = (summary?.lineMatchCount ?? 0) > 0;
+    final readinessChecks = <bool>[
+      sourceReady,
+      erpReady,
+      vendorReady,
+      configReady,
+      ingestionReady,
+    ];
+    final readiness = summary == null
+        ? 0
+        : ((readinessChecks.where((ready) => ready).length /
+                    readinessChecks.length) *
+                100)
+            .round();
     final setupModules = <_WorkspaceModuleCardData>[
-      const _WorkspaceModuleCardData(
-        title: 'Data Source',
-        description:
-            'Conecta el origen de productos y define la estrategia de sincronización.',
-        route: '/document-intelligence/data-source',
-        originRoute: '/data-source',
-        icon: Icons.cloud_sync_outlined,
-      ),
-      const _WorkspaceModuleCardData(
+      _WorkspaceModuleCardData(
         title: 'ERP',
         description:
-            'Define el destino del documento transformado dentro del ERP actual.',
+            'Define columnas de salida. El catalogo y datos base vienen del ERP completo, sin modulo Data Source aparte.',
         route: '/document-intelligence/erp',
         originRoute: '/erp',
         icon: Icons.account_tree_outlined,
+        status: erpReady ? 'Configured' : 'Needs catalog',
+        statusTone:
+            erpReady ? _ModuleStatusTone.ready : _ModuleStatusTone.pending,
+        detail: sourceReady
+            ? '${summary!.productCount} ERP products available'
+            : 'No ERP products found yet',
       ),
-      const _WorkspaceModuleCardData(
+      _WorkspaceModuleCardData(
         title: 'Vendor',
         description:
             'Configura proveedores, RUTs y métodos soportados por documento.',
         route: '/document-intelligence/vendor',
         originRoute: '/vendor',
         icon: Icons.storefront_outlined,
+        status: vendorReady ? 'Configured' : 'Pending',
+        statusTone:
+            vendorReady ? _ModuleStatusTone.ready : _ModuleStatusTone.pending,
+        detail: '${summary?.supplierCount ?? 0} vendor profiles',
       ),
-      const _WorkspaceModuleCardData(
+      _WorkspaceModuleCardData(
         title: 'Extraction Config',
         description:
             'Mantén las reglas por proveedor y método para extraer y normalizar.',
         route: '/document-intelligence/extraction-config',
         originRoute: '/extraction-config',
         icon: Icons.rule_folder_outlined,
+        status: configReady ? 'Configured' : 'Pending',
+        statusTone:
+            configReady ? _ModuleStatusTone.ready : _ModuleStatusTone.pending,
+        detail: '${summary?.configCount ?? 0} active configurations',
       ),
     ];
 
     final operationModules = <_WorkspaceModuleCardData>[
-      const _WorkspaceModuleCardData(
+      _WorkspaceModuleCardData(
         title: 'Read & Transform',
         description:
-            'Sube XML, PDF o imágenes y genera la ingesta normalizada.',
+            'Sube XML, PDF o imágenes en lote, valida la extracción y exporta CSV.',
         route: '/document-intelligence/read-transform',
         originRoute: '/read-transform',
         icon: Icons.document_scanner_outlined,
+        status: configReady ? 'Ready' : 'Needs setup',
+        statusTone:
+            configReady ? _ModuleStatusTone.ready : _ModuleStatusTone.pending,
+        detail: '${summary?.ingestionCount ?? 0} processed documents',
       ),
-      const _WorkspaceModuleCardData(
+      _WorkspaceModuleCardData(
         title: 'Mapping Table',
         description:
             'Revisa cómo se enlazan descripciones entrantes con el catálogo.',
         route: '/document-intelligence/mapping-table',
         originRoute: '/mapping-table',
         icon: Icons.table_chart_outlined,
+        status: sourceReady ? 'Available' : 'No data',
+        statusTone:
+            sourceReady ? _ModuleStatusTone.ready : _ModuleStatusTone.pending,
+        detail: '${summary?.productCount ?? 0} ERP products mapped',
       ),
-      const _WorkspaceModuleCardData(
+      _WorkspaceModuleCardData(
         title: 'Matching',
         description:
             'Supervisa el estado de resolución de líneas y el matching producto-a-producto.',
         route: '/document-intelligence/matching',
         originRoute: '/matching',
         icon: Icons.join_right_outlined,
+        status: matchingReady ? 'Available' : 'No lines',
+        statusTone: matchingReady
+            ? ((summary?.unmatchedLineCount ?? 0) == 0
+                ? _ModuleStatusTone.ready
+                : _ModuleStatusTone.warning)
+            : _ModuleStatusTone.pending,
+        detail:
+            '${summary?.lineMatchCount ?? 0} lines, ${summary?.unmatchedLineCount ?? 0} unresolved',
       ),
-      const _WorkspaceModuleCardData(
+      _WorkspaceModuleCardData(
         title: 'Data Lineage',
         description:
             'Traza el documento desde el payload bruto hasta el payload normalizado.',
         route: '/document-intelligence/lineage',
         originRoute: '/lineage',
         icon: Icons.account_tree_outlined,
+        status: ingestionReady ? 'Available' : 'Needs documents',
+        statusTone: ingestionReady
+            ? _ModuleStatusTone.ready
+            : _ModuleStatusTone.pending,
+        detail: ingestionReady
+            ? 'Live lineage from ${summary!.ingestionCount} ingestions'
+            : 'Process a document first',
       ),
     ];
 
@@ -148,6 +225,25 @@ class _DocumentIntelligenceHubPageState
                 const SizedBox(height: 16),
               ],
               if (_summary != null) ...[
+                _ReadinessPanel(
+                  readiness: readiness,
+                  summary: _summary!,
+                  suggestedRoute: _suggestedRoute(
+                    sourceReady: sourceReady,
+                    vendorReady: vendorReady,
+                    configReady: configReady,
+                    ingestionReady: ingestionReady,
+                  ),
+                  suggestedLabel: _suggestedLabel(
+                    sourceReady: sourceReady,
+                    vendorReady: vendorReady,
+                    configReady: configReady,
+                    ingestionReady: ingestionReady,
+                  ),
+                  isChecking: _isCheckingReadiness,
+                  onRunCheck: _runPipelineTest,
+                ),
+                const SizedBox(height: 16),
                 _SummaryGrid(summary: _summary!),
                 const SizedBox(height: 24),
               ],
@@ -177,6 +273,32 @@ class _DocumentIntelligenceHubPageState
         ),
       ),
     );
+  }
+
+  String _suggestedRoute({
+    required bool sourceReady,
+    required bool vendorReady,
+    required bool configReady,
+    required bool ingestionReady,
+  }) {
+    if (!sourceReady) return '/inventory/products';
+    if (!vendorReady) return '/document-intelligence/vendor';
+    if (!configReady) return '/document-intelligence/extraction-config';
+    if (!ingestionReady) return '/document-intelligence/read-transform';
+    return '/document-intelligence/matching';
+  }
+
+  String _suggestedLabel({
+    required bool sourceReady,
+    required bool vendorReady,
+    required bool configReady,
+    required bool ingestionReady,
+  }) {
+    if (!sourceReady) return 'Cargar catálogo ERP';
+    if (!vendorReady) return 'Configurar Vendor';
+    if (!configReady) return 'Crear Extraction Config';
+    if (!ingestionReady) return 'Procesar documento';
+    return 'Revisar Matching';
   }
 
   Widget _buildHero(BuildContext context) {
@@ -227,6 +349,13 @@ class _DocumentIntelligenceHubPageState
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Data Source no se duplica: el ERP completo actua como fuente de datos.',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -241,6 +370,7 @@ class _DocumentIntelligenceHubPageState
               _TagChip(label: 'Gemini-only'),
               _TagChip(label: 'Supabase-native'),
               _TagChip(label: 'Submódulos 1:1'),
+              _TagChip(label: 'Sin Data Source externo'),
             ],
           ),
         ],
@@ -249,172 +379,369 @@ class _DocumentIntelligenceHubPageState
   }
 }
 
-class DocumentIntelligenceDataSourcePage extends StatelessWidget {
-  const DocumentIntelligenceDataSourcePage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return const _WorkspaceSectionPage(
-      title: 'Data Source',
-      originRoute: '/data-source',
-      description:
-          'En Test-2 este submódulo conectaba la fuente externa de productos. En el ERP actual su equivalente operativo vive sobre el catálogo multi-tenant y la sincronización del inventario existente.',
-      bullets: [
-        'El catálogo base queda en `products` y ya no en Firestore.',
-        'La sincronización externa se resuelve con el stack ERP actual, no con la infraestructura React/Firebase original.',
-        'Este submódulo existe para mantener la separación conceptual del flujo original.',
-      ],
-      metricBuilder: _summaryMetrics,
-      quickLinks: [
-        _QuickLinkData(
-          title: 'Inventario',
-          route: '/inventory/products',
-          icon: Icons.inventory_2_outlined,
-        ),
-        _QuickLinkData(
-          title: 'Importar Productos',
-          route: '/inventory/products/import',
-          icon: Icons.upload_file_outlined,
-        ),
-      ],
-    );
-  }
-}
-
-class DocumentIntelligenceErpConfigPage extends StatefulWidget {
+class DocumentIntelligenceErpConfigPage extends StatelessWidget {
   const DocumentIntelligenceErpConfigPage({super.key});
 
   @override
-  State<DocumentIntelligenceErpConfigPage> createState() =>
-      _DocumentIntelligenceErpConfigPageState();
-}
-
-class _DocumentIntelligenceErpConfigPageState
-    extends State<DocumentIntelligenceErpConfigPage> {
-  final DocumentIntelligenceService _service = DocumentIntelligenceService();
-
-  bool _isLoading = true;
-  String? _errorMessage;
-  List<DocumentIntelligenceErpProfile> _erps =
-      const <DocumentIntelligenceErpProfile>[];
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-    try {
-      final erps = await _service.listErpProfiles();
-      if (!mounted) return;
-      setState(() {
-        _erps = erps;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _errorMessage = 'No se pudieron cargar los ERP: $error';
-      });
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
-      }
-    }
-  }
-
-  Future<void> _openDialog({DocumentIntelligenceErpProfile? erp}) async {
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (context) => _ErpEditorDialog(
-        service: _service,
-        erp: erp,
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return MainLayout(
+      title: 'ERP',
+      child: ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          const _PageIntro(
+            title: 'ERP',
+            description:
+                'Este ERP tiene una sola salida para compras. Extraction Config debe convertir cada línea de factura a cuatro columnas finales.',
+            originRoute: '/erp',
+          ),
+          const SizedBox(height: 16),
+          const _InfoBanner(
+            message:
+                'No necesitas crear varios ERP como en Test-2. Aquí el ERP destino ya es el sistema actual; lo configurable vive en Extraction Config: filtros, variables, UOM, fórmulas y mapping.',
+          ),
+          const SizedBox(height: 16),
+          _CanonicalOutputCard(theme: theme),
+          const SizedBox(height: 16),
+          _OutputFlowCard(theme: theme),
+          const SizedBox(height: 16),
+          _ExtractionPreparationCard(theme: theme),
+        ],
       ),
     );
-    if (saved == true) {
-      await _load();
-    }
   }
+}
 
-  Future<void> _setDefault(String erpId) async {
-    try {
-      await _service.saveDefaultErpId(erpId);
-      await _load();
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _errorMessage = 'No se pudo guardar ERP default: $error';
-      });
-    }
-  }
+class _CanonicalOutputCard extends StatelessWidget {
+  const _CanonicalOutputCard({required this.theme});
 
-  Future<void> _delete(DocumentIntelligenceErpProfile erp) async {
-    try {
-      await _service.deleteErpProfile(erp.id);
-      await _load();
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _errorMessage = 'No se pudo eliminar ERP: $error';
-      });
-    }
-  }
+  final ThemeData theme;
 
   @override
   Widget build(BuildContext context) {
-    return MainLayout(
-      title: 'ERP',
-      child: RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          padding: const EdgeInsets.all(24),
+    const columns = [
+      (
+        icon: Icons.qr_code_2_outlined,
+        title: 'SKU',
+        description: 'Código interno del producto matcheado.'
+      ),
+      (
+        icon: Icons.inventory_2_outlined,
+        title: 'Nombre Interno',
+        description: 'Nombre del producto dentro del ERP.'
+      ),
+      (
+        icon: Icons.scale_outlined,
+        title: 'Cantidad',
+        description: 'Cantidad final ya convertida por UOM / pack size.'
+      ),
+      (
+        icon: Icons.payments_outlined,
+        title: 'Costo Unitario',
+        description: 'Costo unitario final, listo para compra.'
+      ),
+    ];
+
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const _PageIntro(
-              title: 'ERP',
-              description:
-                  'Compat Test-2: cada ERP define sus columnas de salida y uno puede quedar como default para Read & Transform.',
-              originRoute: '/erp',
-            ),
-            const SizedBox(height: 16),
-            if (_isLoading)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 48),
-                child: Center(child: BrandedLoading()),
-              )
-            else ...[
-              if (_errorMessage != null) ...[
-                _ErrorBanner(message: _errorMessage!),
-                const SizedBox(height: 16),
-              ],
-              FilledButton.icon(
-                onPressed: () => _openDialog(),
-                icon: const Icon(Icons.add),
-                label: const Text('Crear ERP'),
+            Text(
+              'Salida final fija',
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w800,
               ),
-              const SizedBox(height: 16),
-              if (_erps.isEmpty)
-                const _EmptyPanel(
-                  title: 'No hay ERP configurados',
-                  description:
-                      'Crea al menos uno para que Extraction Config sea compatible con Test-2.',
-                )
-              else
-                ..._erps.map((erp) => Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: _ErpCard(
-                        erp: erp,
-                        onSetDefault: () => _setDefault(erp.id),
-                        onEdit: () => _openDialog(erp: erp),
-                        onDelete: () => _delete(erp),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Read & Transform siempre termina en esta tabla. Las configs complejas solo existen para llegar correctamente a estos cuatro campos.',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 18),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final wide = constraints.maxWidth >= 760;
+                return GridView.count(
+                  crossAxisCount: wide ? 4 : 1,
+                  childAspectRatio: wide ? 1.65 : 4.2,
+                  crossAxisSpacing: 12,
+                  mainAxisSpacing: 12,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  children: [
+                    for (final column in columns)
+                      _OutputColumnTile(
+                        icon: column.icon,
+                        title: column.title,
+                        description: column.description,
                       ),
-                    )),
-            ],
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OutputColumnTile extends StatelessWidget {
+  const _OutputColumnTile({
+    required this.icon,
+    required this.title,
+    required this.description,
+  });
+
+  final IconData icon;
+  final String title;
+  final String description;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color:
+            theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.28),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 22, color: theme.colorScheme.primary),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  title,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  description,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _OutputFlowCard extends StatelessWidget {
+  const _OutputFlowCard({required this.theme});
+
+  final ThemeData theme;
+
+  @override
+  Widget build(BuildContext context) {
+    const steps = [
+      ('Factura', 'tabla visible OCR'),
+      ('Match', 'producto + alias proveedor'),
+      ('Transform', 'UOM, variables, fórmulas'),
+      ('ERP Output', '4 columnas finales'),
+    ];
+
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Flujo esperado',
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 18),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final wide = constraints.maxWidth >= 720;
+                if (!wide) {
+                  return Column(
+                    children: [
+                      for (var index = 0; index < steps.length; index++)
+                        _FlowStepTile(
+                          number: index + 1,
+                          title: steps[index].$1,
+                          description: steps[index].$2,
+                          vertical: true,
+                        ),
+                    ],
+                  );
+                }
+                return Row(
+                  children: [
+                    for (var index = 0; index < steps.length; index++) ...[
+                      Expanded(
+                        child: _FlowStepTile(
+                          number: index + 1,
+                          title: steps[index].$1,
+                          description: steps[index].$2,
+                        ),
+                      ),
+                      if (index < steps.length - 1)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          child: Icon(
+                            Icons.arrow_forward,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FlowStepTile extends StatelessWidget {
+  const _FlowStepTile({
+    required this.number,
+    required this.title,
+    required this.description,
+    this.vertical = false,
+  });
+
+  final int number;
+  final String title;
+  final String description;
+  final bool vertical;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final content = [
+      CircleAvatar(
+        radius: 16,
+        backgroundColor: theme.colorScheme.primary,
+        foregroundColor: theme.colorScheme.onPrimary,
+        child: Text('$number'),
+      ),
+      const SizedBox(width: 10, height: 10),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            Text(
+              description,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ];
+
+    return Container(
+      margin: vertical ? const EdgeInsets.only(bottom: 10) : EdgeInsets.zero,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color:
+            theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.22),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(children: content),
+    );
+  }
+}
+
+class _ExtractionPreparationCard extends StatelessWidget {
+  const _ExtractionPreparationCard({required this.theme});
+
+  final ThemeData theme;
+
+  @override
+  Widget build(BuildContext context) {
+    const items = [
+      'SKU y Nombre Interno deben venir desde el producto ERP matcheado.',
+      'Cantidad queda definida por cada plantilla: directa, variable, fórmula o blanco.',
+      'Costo Unitario queda definido por cada plantilla: directo, variable, fórmula o blanco.',
+      'Campos extra de Test-2 pueden existir en variables o fórmulas, pero no salen al payload final.',
+    ];
+
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Preparar Extraction Config',
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 12),
+            for (final item in items)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.check_circle_outline,
+                      size: 18,
+                      color: theme.colorScheme.primary,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(item)),
+                  ],
+                ),
+              ),
           ],
         ),
       ),
@@ -878,6 +1205,7 @@ class _DocumentIntelligenceMappingTablePageState
   Future<void> _openAliasEditor(
     DocumentMappingProductRecord record, {
     DocumentProductVendorAlias? alias,
+    String? initialAlias,
   }) async {
     final changed = await showDialog<bool>(
       context: context,
@@ -886,6 +1214,7 @@ class _DocumentIntelligenceMappingTablePageState
         product: record.product,
         suppliers: _suppliers,
         alias: alias,
+        initialAlias: initialAlias,
       ),
     );
     if (changed == true) {
@@ -958,7 +1287,7 @@ class _DocumentIntelligenceMappingTablePageState
             const _PageIntro(
               title: 'Mapping Table',
               description:
-                  'Submódulo separado para revisar cómo las líneas detectadas se relacionan con el catálogo. Replica la idea del `ProductsDatabasePage` y su tabla de aliases/mapping.',
+                  'Base local para calzar líneas OCR contra productos ERP. El formato visual sigue Test-2, pero la fuente es la tabla products y sus aliases OCR locales.',
               originRoute: '/mapping-table',
             ),
             const SizedBox(height: 16),
@@ -1015,6 +1344,7 @@ class _DocumentIntelligenceMappingTablePageState
                 children: [
                   _TagChip(label: '${_records.length} productos'),
                   _TagChip(label: '$aliasCount aliases'),
+                  const _TagChip(label: 'Fuente products'),
                 ],
               ),
               const SizedBox(height: 16),
@@ -1022,21 +1352,18 @@ class _DocumentIntelligenceMappingTablePageState
                 const _EmptyPanel(
                   title: 'No hay productos en la tabla',
                   description:
-                      'Aquí debería verse la base estilo Test-2: productos, aliases, pack sizes y metadata OCR.',
+                      'Carga productos en Inventario para usar esta tabla como base OCR.',
                 )
               else
-                ..._records.map((record) => Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: _MappingProductCard(
-                        record: record,
-                        onAddAlias: () => _openAliasEditor(record),
-                        onEditAlias: (alias) =>
-                            _openAliasEditor(record, alias: alias),
-                        onDeleteAlias: _deleteAlias,
-                        onEditProductCompat: () =>
-                            _openProductCompatEditor(record),
-                      ),
-                    )),
+                _MappingProductsTable(
+                  records: _records,
+                  onAddAlias: (record, value) =>
+                      _openAliasEditor(record, initialAlias: value),
+                  onEditAlias: (record, alias) =>
+                      _openAliasEditor(record, alias: alias),
+                  onDeleteAlias: _deleteAlias,
+                  onEditProductCompat: _openProductCompatEditor,
+                ),
             ],
           ],
         ),
@@ -1045,212 +1372,535 @@ class _DocumentIntelligenceMappingTablePageState
   }
 }
 
-class _MappingProductCard extends StatelessWidget {
-  const _MappingProductCard({
-    required this.record,
+class _MappingProductsTable extends StatelessWidget {
+  const _MappingProductsTable({
+    required this.records,
     required this.onAddAlias,
     required this.onEditAlias,
     required this.onDeleteAlias,
     required this.onEditProductCompat,
   });
 
-  final DocumentMappingProductRecord record;
-  final VoidCallback onAddAlias;
-  final ValueChanged<DocumentProductVendorAlias> onEditAlias;
+  final List<DocumentMappingProductRecord> records;
+  final void Function(DocumentMappingProductRecord record, String value)
+      onAddAlias;
+  final void Function(
+    DocumentMappingProductRecord record,
+    DocumentProductVendorAlias alias,
+  ) onEditAlias;
   final ValueChanged<DocumentProductVendorAlias> onDeleteAlias;
+  final ValueChanged<DocumentMappingProductRecord> onEditProductCompat;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final borderColor = theme.colorScheme.outlineVariant.withValues(alpha: 0.7);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Showing ${records.length} of ${records.length} products',
+          style: theme.textTheme.titleMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 12),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: Container(
+            decoration: BoxDecoration(
+              border: Border.all(color: borderColor),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 1160),
+                child: Table(
+                  columnWidths: const {
+                    0: FixedColumnWidth(216),
+                    1: FixedColumnWidth(330),
+                    2: FlexColumnWidth(),
+                  },
+                  border: TableBorder(
+                    horizontalInside: BorderSide(color: borderColor),
+                    verticalInside: BorderSide(color: borderColor),
+                  ),
+                  defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+                  children: [
+                    _headerRow(context),
+                    ...records.map(
+                      (record) => _bodyRow(
+                        context,
+                        record,
+                        borderColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  TableRow _headerRow(BuildContext context) {
+    final theme = Theme.of(context);
+    final style = theme.textTheme.labelLarge?.copyWith(
+      fontWeight: FontWeight.w800,
+      color: theme.colorScheme.onSurface,
+    );
+    Widget cell(String text) => Container(
+          color: theme.colorScheme.surfaceContainerHighest.withValues(
+            alpha: 0.45,
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+          child: Text(text, style: style),
+        );
+
+    return TableRow(
+      children: [
+        cell('SKU'),
+        cell('Name'),
+        cell('Nombres en Facturas'),
+      ],
+    );
+  }
+
+  TableRow _bodyRow(
+    BuildContext context,
+    DocumentMappingProductRecord record,
+    Color borderColor,
+  ) {
+    final theme = Theme.of(context);
+    final product = record.product;
+    return TableRow(
+      decoration: BoxDecoration(
+        color: records.indexOf(record).isOdd
+            ? theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.22)
+            : theme.colorScheme.surface,
+      ),
+      children: [
+        _cell(
+          context,
+          SelectableText(
+            product.sku.isEmpty ? '—' : product.sku,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontFamily: 'monospace',
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        _cell(
+          context,
+          Text(
+            product.name,
+            maxLines: 4,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodyMedium,
+          ),
+        ),
+        _cell(
+          context,
+          _MappingAliasListCell(
+            record: record,
+            aliases: record.aliases,
+            onAdd: (value) => onAddAlias(record, value),
+            onEdit: (alias) => onEditAlias(record, alias),
+            onDelete: onDeleteAlias,
+            onEditProductCompat: () => onEditProductCompat(record),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _cell(BuildContext context, Widget child) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: child,
+    );
+  }
+}
+
+class _MappingAliasListCell extends StatelessWidget {
+  const _MappingAliasListCell({
+    required this.record,
+    required this.aliases,
+    required this.onAdd,
+    required this.onEdit,
+    required this.onDelete,
+    required this.onEditProductCompat,
+  });
+
+  final DocumentMappingProductRecord record;
+  final List<DocumentProductVendorAlias> aliases;
+  final ValueChanged<String> onAdd;
+  final ValueChanged<DocumentProductVendorAlias> onEdit;
+  final ValueChanged<DocumentProductVendorAlias> onDelete;
   final VoidCallback onEditProductCompat;
 
   @override
   Widget build(BuildContext context) {
-    final product = record.product;
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-          color: Theme.of(context)
-              .colorScheme
-              .outlineVariant
-              .withValues(alpha: 0.45),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ...aliases.map(
+          (alias) => Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: _MappingAliasPill(
+              alias: alias,
+              onEdit: () => onEdit(alias),
+              onDelete: () => onDelete(alias),
+              onEditProductCompat: onEditProductCompat,
+            ),
+          ),
+        ),
+        _MappingAddAliasRow(onAdd: onAdd),
+      ],
+    );
+  }
+}
+
+class _MappingAddAliasRow extends StatefulWidget {
+  const _MappingAddAliasRow({required this.onAdd});
+
+  final ValueChanged<String> onAdd;
+
+  @override
+  State<_MappingAddAliasRow> createState() => _MappingAddAliasRowState();
+}
+
+class _MappingAddAliasRowState extends State<_MappingAddAliasRow> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    widget.onAdd(_controller.text.trim());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        SizedBox(
+          width: 200,
+          child: TextField(
+            controller: _controller,
+            decoration: const InputDecoration(
+              hintText: 'Agregar alias...',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            onSubmitted: (_) => _submit(),
+          ),
+        ),
+        const SizedBox(width: 8),
+        SizedBox(
+          width: 34,
+          height: 34,
+          child: IconButton.filled(
+            tooltip: 'Agregar alias',
+            style: IconButton.styleFrom(
+              backgroundColor: Colors.green,
+              foregroundColor: Colors.white,
+              padding: EdgeInsets.zero,
+            ),
+            onPressed: _submit,
+            icon: const Icon(Icons.add, size: 20),
+          ),
+        ),
+        const SizedBox(width: 8),
+        TextButton.icon(
+          onPressed: () => widget.onAdd(''),
+          icon: const Icon(Icons.open_in_new, size: 16),
+          label: Text(
+            'Configurar',
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: theme.colorScheme.primary,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MappingSelectLikeBox extends StatelessWidget {
+  const _MappingSelectLikeBox({
+    required this.text,
+    this.width,
+  });
+
+  final String text;
+  final double? width;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      width: width,
+      height: 30,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        border: Border.all(
+            color: theme.colorScheme.primary.withValues(alpha: 0.45)),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyMedium,
+            ),
+          ),
+          const Icon(Icons.keyboard_arrow_down, size: 18),
+        ],
+      ),
+    );
+  }
+}
+
+class _MappingAliasSectionRow extends StatelessWidget {
+  const _MappingAliasSectionRow({
+    required this.label,
+    required this.child,
+  });
+
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.primary.withValues(alpha: 0.04),
+        border: Border(
+          top: BorderSide(
+            color: theme.colorScheme.primary.withValues(alpha: 0.16),
+          ),
         ),
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 160,
+            child: Text(
+              label,
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: theme.colorScheme.primary,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          Expanded(child: child),
+        ],
+      ),
+    );
+  }
+}
+
+class _MappingAliasPill extends StatelessWidget {
+  const _MappingAliasPill({
+    required this.alias,
+    required this.onEdit,
+    required this.onDelete,
+    required this.onEditProductCompat,
+  });
+
+  final DocumentProductVendorAlias alias;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+  final VoidCallback onEditProductCompat;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final accent = theme.colorScheme.primary;
+    final packSize = alias.packSizes.isNotEmpty
+        ? alias.packSizes.first
+        : const DocumentProductPackSize(unitType: 'Default', quantity: 1);
+    final unit = packSize.unitType.isNotEmpty ? packSize.unitType : 'Default';
+    final qty = packSize.quantity?.toStringAsFixed(0) ?? '1';
+
+    return Container(
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.06),
+        border: Border.all(color: accent.withValues(alpha: 0.65)),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 8, 8, 6),
+            child: Row(
               children: [
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        product.name,
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w800,
-                            ),
+                  child: InkWell(
+                    onTap: onEdit,
+                    child: Container(
+                      height: 38,
+                      alignment: Alignment.centerLeft,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surface,
+                        border: Border.all(
+                          color: theme.colorScheme.outlineVariant,
+                        ),
+                        borderRadius: BorderRadius.circular(6),
                       ),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          if (product.sku.isNotEmpty)
-                            _TagChip(label: 'SKU ${product.sku}'),
-                          if (product.supplierCode?.isNotEmpty == true)
-                            _TagChip(label: 'Cod ${product.supplierCode}'),
-                          if (product.supplierName?.isNotEmpty == true)
-                            _TagChip(label: product.supplierName!),
-                          _TagChip(
-                            label: 'Costo ${product.cost.toStringAsFixed(0)}',
-                          ),
-                          _TagChip(label: '${record.aliases.length} aliases'),
-                        ],
+                      child: Text(
+                        alias.name.isEmpty ? 'New Alias' : alias.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyLarge,
                       ),
-                    ],
+                    ),
                   ),
                 ),
-                const SizedBox(width: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: onEditProductCompat,
-                      icon: const Icon(Icons.tune_outlined),
-                      label: const Text('Compat'),
-                    ),
-                    FilledButton.icon(
-                      onPressed: onAddAlias,
-                      icon: const Icon(Icons.add),
-                      label: const Text('Alias'),
-                    ),
-                  ],
+                const SizedBox(width: 8),
+                _MappingSelectLikeBox(
+                  text: alias.supplier.isEmpty ? '— Vendor —' : alias.supplier,
+                  width: 184,
+                ),
+                const SizedBox(width: 6),
+                _MappingSelectLikeBox(
+                  text: alias.method.isEmpty ? '— Method —' : alias.method,
+                  width: 146,
+                ),
+                IconButton(
+                  tooltip: 'Borrar',
+                  visualDensity: VisualDensity.compact,
+                  color: theme.colorScheme.error,
+                  onPressed: alias.id == null ? null : onDelete,
+                  icon: const Icon(Icons.close, size: 18),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            Text(
-              [
-                '${product.impuestosAdicionales.length} imp. adicionales',
-                '${product.otrosCostos.length} otros costos',
-              ].join(' · '),
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+          ),
+          _MappingAliasSectionRow(
+            label: 'IMPUESTOS\nADICIONALES',
+            child: _MappingSelectLikeBox(
+              text: alias.impuestosAdicionales.isEmpty
+                  ? '+ Impuesto adicional'
+                  : '${alias.impuestosAdicionales.length} impuesto(s)',
             ),
-            const SizedBox(height: 12),
-            if (record.aliases.isEmpty)
-              const _EmptyPanel(
-                title: 'Sin aliases',
-                description:
-                    'Agrega aliases de proveedor para que el matching se comporte como Test-2.',
-              )
-            else
-              ...record.aliases.map(
-                (alias) => Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
+          ),
+          _MappingAliasSectionRow(
+            label: '',
+            child: Row(
+              children: [
+                _MappingSelectLikeBox(text: unit, width: 96),
+                const SizedBox(width: 8),
+                Text(
+                  '→',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  width: 74,
+                  height: 38,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surface,
+                    border: Border.all(color: theme.colorScheme.outlineVariant),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(qty, style: theme.textTheme.bodyLarge),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: onEdit,
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                  child: const Text('+ UOM'),
+                ),
+              ],
+            ),
+          ),
+          _MappingAliasSectionRow(
+            label: 'OTROS COSTOS',
+            child: Row(
+              children: [
+                Expanded(
                   child: Container(
-                    padding: const EdgeInsets.all(12),
+                    height: 38,
+                    alignment: Alignment.centerLeft,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
                     decoration: BoxDecoration(
-                      color: Theme.of(context)
-                          .colorScheme
-                          .surfaceContainerHighest
-                          .withValues(alpha: 0.3),
-                      borderRadius: BorderRadius.circular(12),
+                      color: theme.colorScheme.surface,
+                      border:
+                          Border.all(color: theme.colorScheme.outlineVariant),
+                      borderRadius: BorderRadius.circular(6),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    alias.name,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .titleSmall
-                                        ?.copyWith(fontWeight: FontWeight.w700),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Wrap(
-                                    spacing: 8,
-                                    runSpacing: 8,
-                                    children: [
-                                      if (alias.isPrimary)
-                                        const _TagChip(label: 'principal'),
-                                      if (alias.supplier.isNotEmpty)
-                                        _TagChip(label: alias.supplier),
-                                      if (alias.method.isNotEmpty)
-                                        _TagChip(label: alias.method),
-                                      if (alias.supplierCode?.isNotEmpty == true)
-                                        _TagChip(label: alias.supplierCode!),
-                                      _TagChip(
-                                        label:
-                                            '${alias.packSizes.length} UOM',
-                                      ),
-                                      _TagChip(
-                                        label:
-                                            '${alias.impuestosAdicionales.length} imp',
-                                      ),
-                                      _TagChip(
-                                        label:
-                                            '${alias.otrosCostos.length} costos',
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            IconButton(
-                              onPressed: () => onEditAlias(alias),
-                              icon: const Icon(Icons.edit_outlined),
-                            ),
-                            IconButton(
-                              onPressed: () => onDeleteAlias(alias),
-                              icon: const Icon(Icons.delete_outline),
-                            ),
-                          ],
-                        ),
-                        if (alias.packSizes.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            alias.packSizes
-                                .map(
-                                  (packSize) => [
-                                    if (packSize.unitType.isNotEmpty)
-                                      packSize.unitType
-                                    else
-                                      'base',
-                                    if (packSize.quantity != null)
-                                      'x${packSize.quantity}'
-                                  ].join(' '),
-                                )
-                                .join(' · '),
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodySmall
-                                ?.copyWith(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
-                                ),
-                          ),
-                        ],
-                      ],
+                    child: Text(
+                      alias.otrosCostos.isEmpty
+                          ? 'Nombre'
+                          : '${alias.otrosCostos.length} costo(s)',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: alias.otrosCostos.isEmpty
+                            ? theme.colorScheme.onSurfaceVariant
+                            : theme.colorScheme.onSurface,
+                      ),
                     ),
                   ),
                 ),
-              ),
-          ],
-        ),
+                const SizedBox(width: 8),
+                Container(
+                  width: 68,
+                  height: 38,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surface,
+                    border: Border.all(color: theme.colorScheme.outlineVariant),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Text('%'),
+                ),
+                const SizedBox(width: 6),
+                SizedBox(
+                  width: 34,
+                  height: 34,
+                  child: IconButton.filled(
+                    tooltip: 'Editar costos',
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.green,
+                      foregroundColor: Colors.white,
+                      padding: EdgeInsets.zero,
+                    ),
+                    onPressed: onEdit,
+                    icon: const Icon(Icons.add, size: 20),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Compatibilidad producto',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onEditProductCompat,
+                  icon: const Icon(Icons.tune_outlined, size: 18),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1262,12 +1912,22 @@ class _MappingAliasEditorDialog extends StatefulWidget {
     required this.product,
     required this.suppliers,
     this.alias,
+    this.sourceMatch,
+    this.initialAlias,
+    this.initialSupplierId,
+    this.initialSupplierName,
+    this.initialMethod,
   });
 
   final DocumentIntelligenceService service;
   final DocumentProductCandidate product;
   final List<DocumentIntelligenceSupplierOverview> suppliers;
   final DocumentProductVendorAlias? alias;
+  final DocumentLineMatch? sourceMatch;
+  final String? initialAlias;
+  final String? initialSupplierId;
+  final String? initialSupplierName;
+  final String? initialMethod;
 
   @override
   State<_MappingAliasEditorDialog> createState() =>
@@ -1289,13 +1949,14 @@ class _MappingAliasEditorDialogState extends State<_MappingAliasEditorDialog> {
   @override
   void initState() {
     super.initState();
-    _aliasController =
-        TextEditingController(text: widget.alias?.name ?? '');
+    _aliasController = TextEditingController(
+      text: widget.alias?.name ?? widget.initialAlias ?? '',
+    );
     _supplierCodeController = TextEditingController(
       text: widget.alias?.supplierCode ?? widget.product.supplierCode ?? '',
     );
-    _supplierId = widget.alias?.supplierId;
-    _method = widget.alias?.method ?? '';
+    _supplierId = widget.alias?.supplierId ?? widget.initialSupplierId;
+    _method = widget.alias?.method ?? widget.initialMethod ?? '';
     _isPrimary = widget.alias?.isPrimary ?? false;
     _packSizes = widget.alias?.packSizes.isNotEmpty == true
         ? List<DocumentProductPackSize>.from(widget.alias!.packSizes)
@@ -1329,19 +1990,37 @@ class _MappingAliasEditorDialogState extends State<_MappingAliasEditorDialog> {
             (item) => item?.id == _supplierId,
             orElse: () => null,
           );
-      await widget.service.saveMappingAlias(
-        id: widget.alias?.id,
-        productId: widget.product.id,
-        supplierId: _supplierId,
-        supplierName: supplier?.name,
-        alias: _aliasController.text,
-        supplierCode: _supplierCodeController.text.trim(),
-        method: _method,
-        isPrimary: _isPrimary,
-        packSizes: _packSizes,
-        impuestosAdicionales: _taxes,
-        otrosCostos: _costs,
-      );
+      if (widget.sourceMatch != null && widget.alias == null) {
+        await widget.service.saveLineMatchAlias(
+          match: widget.sourceMatch!,
+          product: widget.product,
+          supplierId: _supplierId,
+          supplierName: supplier?.name ?? widget.initialSupplierName,
+          alias: _aliasController.text,
+          supplierCode: _supplierCodeController.text.trim(),
+          method: _method,
+          isPrimary: _isPrimary,
+          packSizes: _packSizes,
+          impuestosAdicionales: _taxes,
+          otrosCostos: _costs,
+        );
+      } else {
+        await widget.service.saveMappingAlias(
+          id: widget.alias?.id,
+          productId: widget.product.id,
+          supplierId: _supplierId,
+          supplierName: supplier?.name ??
+              widget.alias?.supplier ??
+              widget.initialSupplierName,
+          alias: _aliasController.text,
+          supplierCode: _supplierCodeController.text.trim(),
+          method: _method,
+          isPrimary: _isPrimary,
+          packSizes: _packSizes,
+          impuestosAdicionales: _taxes,
+          otrosCostos: _costs,
+        );
+      }
       if (mounted) Navigator.of(context).pop(true);
     } catch (error) {
       if (!mounted) return;
@@ -1398,6 +2077,11 @@ class _MappingAliasEditorDialogState extends State<_MappingAliasEditorDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final supplierIds = widget.suppliers.map((supplier) => supplier.id).toSet();
+    final selectedSupplierId =
+        _supplierId != null && supplierIds.contains(_supplierId)
+            ? _supplierId
+            : null;
     return AlertDialog(
       title: Text(widget.alias == null ? 'Nuevo alias' : 'Editar alias'),
       content: SizedBox(
@@ -1427,7 +2111,7 @@ class _MappingAliasEditorDialogState extends State<_MappingAliasEditorDialog> {
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
-                initialValue: _supplierId,
+                initialValue: selectedSupplierId,
                 decoration: const InputDecoration(
                   labelText: 'Proveedor',
                   border: OutlineInputBorder(),
@@ -1550,7 +2234,8 @@ class _MappingAliasEditorDialogState extends State<_MappingAliasEditorDialog> {
                             onPressed: _packSizes.length <= 1
                                 ? null
                                 : () => setState(() {
-                                      _packSizes = List<DocumentProductPackSize>.from(
+                                      _packSizes =
+                                          List<DocumentProductPackSize>.from(
                                         _packSizes,
                                       )..removeAt(index);
                                     }),
@@ -1837,8 +2522,8 @@ class _MappingProductCompatDialogState
                             labelText: 'Rate',
                             border: OutlineInputBorder(),
                           ),
-                          keyboardType:
-                              const TextInputType.numberWithOptions(decimal: true),
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
                           onChanged: (value) => setState(() {
                             _costs[index] = DocumentProductOtherCost(
                               name: cost.name,
@@ -1900,10 +2585,14 @@ class _DocumentIntelligenceMatchingPageState
 
   bool _isLoading = true;
   String? _errorMessage;
+  String? _statusMessage;
   List<DocumentLineMatchReview> _reviews = const <DocumentLineMatchReview>[];
+  List<DocumentIntelligenceSupplierOverview> _suppliers =
+      const <DocumentIntelligenceSupplierOverview>[];
   DocumentMatchingConfig _matchingConfig = const DocumentMatchingConfig();
   bool _isResolving = false;
   bool _isSavingConfig = false;
+  bool _isRefreshingMatches = false;
 
   @override
   void initState() {
@@ -1911,21 +2600,24 @@ class _DocumentIntelligenceMatchingPageState
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool keepStatus = false}) async {
     setState(() {
       _isLoading = true;
       _errorMessage = null;
+      if (!keepStatus) _statusMessage = null;
     });
 
     try {
       final results = await Future.wait([
         _service.listLineMatchReviews(limit: 120),
         _service.getMatchingConfig(),
+        _service.listSupplierOverviews(limit: 500),
       ]);
       if (!mounted) return;
       setState(() {
         _reviews = results[0] as List<DocumentLineMatchReview>;
         _matchingConfig = results[1] as DocumentMatchingConfig;
+        _suppliers = results[2] as List<DocumentIntelligenceSupplierOverview>;
       });
     } catch (error) {
       if (!mounted) return;
@@ -1946,9 +2638,25 @@ class _DocumentIntelligenceMatchingPageState
     final unresolved = _reviews
         .where((review) => review.match.resolutionStatus == 'unmatched')
         .toList(growable: false);
+    final unresolvedQueue = unresolved.toList(growable: false)
+      ..sort(_compareQueueReviews);
     final matched = _reviews
         .where((review) => review.match.resolutionStatus == 'matched')
         .toList(growable: false);
+    final queueWithCandidates =
+        unresolvedQueue.where((review) => review.candidates.isNotEmpty).length;
+    final queueBlocked = unresolvedQueue
+        .where((review) => review.bestCandidate?.autoBlocked ?? false)
+        .length;
+    final usedProductIds = matched
+        .map((review) => review.match.matchedProductId)
+        .whereType<String>()
+        .toSet();
+    final productsWithAliases = _reviews
+        .expand((review) => review.candidates)
+        .where((candidate) => candidate.product.vendorNames.isNotEmpty)
+        .map((candidate) => candidate.product.id)
+        .toSet();
 
     return MainLayout(
       title: 'Matching',
@@ -1974,6 +2682,10 @@ class _DocumentIntelligenceMatchingPageState
                 _ErrorBanner(message: _errorMessage!),
                 const SizedBox(height: 16),
               ],
+              if (_statusMessage != null) ...[
+                _InfoBanner(message: _statusMessage!),
+                const SizedBox(height: 16),
+              ],
               Row(
                 children: [
                   Expanded(
@@ -1990,6 +2702,29 @@ class _DocumentIntelligenceMatchingPageState
                       value: '${unresolved.length}',
                       icon: Icons.error_outline,
                     ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: _isRefreshingMatches || _isResolving
+                        ? null
+                        : () => _refreshMatching(onlyUnresolved: true),
+                    icon: const Icon(Icons.refresh_outlined),
+                    label: Text(
+                      _isRefreshingMatches ? 'Re-run...' : 'Re-run pendientes',
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _isRefreshingMatches || _isResolving
+                        ? null
+                        : () => _refreshMatching(onlyUnresolved: false),
+                    icon: const Icon(Icons.restart_alt_outlined),
+                    label: const Text('Re-run todo'),
                   ),
                 ],
               ),
@@ -2024,11 +2759,68 @@ class _DocumentIntelligenceMatchingPageState
                       'En cuanto el flujo empiece a guardar decisiones, este submódulo mostrará el estado operativo del matching.',
                 )
               else ...[
-                Text(
-                  'Pendientes de resolver',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .surfaceContainerHighest
+                        .withValues(alpha: 0.25),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Text(
+                    'Paridad Test-2: arriba ves lo ya resuelto; abajo quedan las líneas sin producto, con sugerencias, alias y UOM para decidir rápido.',
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const _SectionHeader(
+                  title: 'Matched',
+                  subtitle:
+                      'Líneas ya unidas a producto. Aquí revisas score, alias aprendido y contexto UOM.',
+                ),
+                const SizedBox(height: 12),
+                if (matched.isEmpty)
+                  const _EmptyPanel(
+                    title: 'Nada resuelto todavía',
+                    description:
+                        'Cuando aceptes o confirmes matches, aparecerán aquí.',
+                  )
+                else
+                  ...matched.take(20).map((review) => Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _LineMatchCard(
+                          match: review.match,
+                          review: review,
+                          onEditPackSizes:
+                              review.matchedProduct == null || _isResolving
+                                  ? null
+                                  : () => _openPackSizeEditor(review),
+                          onEditAlias:
+                              review.matchedProduct == null || _isResolving
+                                  ? null
+                                  : () => _openAliasEditorForMatch(
+                                        review,
+                                        review.matchedProduct!,
+                                      ),
+                          onEditProductCompat:
+                              review.matchedProduct == null || _isResolving
+                                  ? null
+                                  : () => _openProductCompatEditor(
+                                        review.matchedProduct!,
+                                      ),
+                          onUndo: _isResolving
+                              ? null
+                              : () => _reopenMatch(review.match),
+                        ),
+                      )),
+                const SizedBox(height: 20),
+                _SectionHeader(
+                  title: 'Unmatched',
+                  subtitle:
+                      '${unresolvedQueue.length} en cola · $queueWithCandidates con sugerencia · $queueBlocked bloqueadas por guardrail.',
                 ),
                 const SizedBox(height: 12),
                 if (unresolved.isEmpty)
@@ -2038,30 +2830,141 @@ class _DocumentIntelligenceMatchingPageState
                         'Todas las líneas listadas actualmente ya tienen algún estado de resolución.',
                   )
                 else
-                  ...unresolved.take(20).map((review) => Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: _LineMatchCard(
-                          match: review.match,
-                          review: review,
-                          onResolve: _isResolving
-                              ? null
-                              : () => _openResolveDialog(review),
-                          onAcceptSuggested: _isResolving ||
-                                  review.bestCandidate == null
-                              ? null
-                              : () => _acceptSuggestion(review),
-                          onIgnore:
-                              _isResolving
-                                  ? null
-                                  : () => _ignoreMatch(review.match),
-                        ),
-                      )),
+                  ...unresolvedQueue
+                      .take(40)
+                      .toList()
+                      .asMap()
+                      .entries
+                      .map((entry) {
+                    final index = entry.key;
+                    final review = entry.value;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: _LineMatchCard(
+                        match: review.match,
+                        review: review,
+                        queuePosition: index + 1,
+                        onResolve: _isResolving
+                            ? null
+                            : () => _openResolveDialog(review),
+                        onAcceptSuggested:
+                            _isResolving || review.bestCandidate == null
+                                ? null
+                                : () => _acceptSuggestion(review),
+                        onIgnore: _isResolving
+                            ? null
+                            : () => _ignoreMatch(review.match),
+                        onAcceptCandidate: _isResolving
+                            ? null
+                            : (candidate) =>
+                                _acceptCandidate(review, candidate),
+                        onEditCandidateAlias: _isResolving
+                            ? null
+                            : (candidate) => _openAliasEditorForMatch(
+                                  review,
+                                  candidate.product,
+                                ),
+                        onEditCandidateCompat: _isResolving
+                            ? null
+                            : (candidate) => _openProductCompatEditor(
+                                  candidate.product,
+                                ),
+                        usedProductIds: usedProductIds,
+                        productsWithAliases: productsWithAliases,
+                      ),
+                    );
+                  }),
               ],
             ],
           ],
         ),
       ),
     );
+  }
+
+  int _compareQueueReviews(
+    DocumentLineMatchReview left,
+    DocumentLineMatchReview right,
+  ) {
+    final leftHasCandidates = left.candidates.isNotEmpty;
+    final rightHasCandidates = right.candidates.isNotEmpty;
+    if (leftHasCandidates != rightHasCandidates) {
+      return leftHasCandidates ? -1 : 1;
+    }
+    final scoreCompare = (right.bestCandidate?.score ?? -1)
+        .compareTo(left.bestCandidate?.score ?? -1);
+    if (scoreCompare != 0) return scoreCompare;
+    return left.match.lineIndex.compareTo(right.match.lineIndex);
+  }
+
+  Future<void> _refreshMatching({required bool onlyUnresolved}) async {
+    setState(() {
+      _isRefreshingMatches = true;
+      _errorMessage = null;
+      _statusMessage = null;
+    });
+    try {
+      final result = await _service.refreshLineMatching(
+        limit: 500,
+        onlyUnresolved: onlyUnresolved,
+      );
+      if (!mounted) return;
+      setState(() {
+        _statusMessage =
+            'Re-run: ${result['matched'] ?? 0} matched, ${result['unmatched'] ?? 0} pendientes.';
+      });
+      await _load(keepStatus: true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'No se pudo re-run matching: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isRefreshingMatches = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _openAliasEditorForMatch(
+    DocumentLineMatchReview review,
+    DocumentProductCandidate product,
+  ) async {
+    DocumentIngestion? ingestion;
+    try {
+      ingestion = await _service.getIngestionById(review.match.ingestionId);
+    } catch (_) {
+      ingestion = null;
+    }
+    if (!mounted) return;
+    final changed = await showDialog<bool>(
+      context: context,
+      builder: (context) => _MappingAliasEditorDialog(
+        service: _service,
+        product: product,
+        suppliers: _suppliers,
+        sourceMatch: review.match,
+        initialAlias: review.match.rawDescription,
+        initialSupplierId: ingestion?.supplierId,
+        initialSupplierName: ingestion?.displaySupplierName,
+        initialMethod: ingestion?.sourceType.name,
+      ),
+    );
+    if (changed == true) await _load();
+  }
+
+  Future<void> _openProductCompatEditor(
+      DocumentProductCandidate product) async {
+    final changed = await showDialog<bool>(
+      context: context,
+      builder: (context) => _MappingProductCompatDialog(
+        service: _service,
+        product: product,
+      ),
+    );
+    if (changed == true) await _load();
   }
 
   Future<void> _openResolveDialog(DocumentLineMatchReview review) async {
@@ -2078,6 +2981,15 @@ class _DocumentIntelligenceMatchingPageState
   Future<void> _acceptSuggestion(DocumentLineMatchReview review) async {
     final candidate = review.bestCandidate;
     if (candidate == null) return;
+    await _acceptCandidate(review, candidate,
+        notes: 'Aceptado desde sugerencia OCR');
+  }
+
+  Future<void> _acceptCandidate(
+    DocumentLineMatchReview review,
+    DocumentMatchCandidate candidate, {
+    String? notes,
+  }) async {
     setState(() {
       _isResolving = true;
       _errorMessage = null;
@@ -2087,7 +2999,7 @@ class _DocumentIntelligenceMatchingPageState
         matchId: review.match.id,
         product: candidate.product,
         score: candidate.score,
-        notes: 'Aceptado desde sugerencia OCR',
+        notes: notes ?? 'Aceptado desde matching',
       );
       await _load();
     } catch (error) {
@@ -2102,6 +3014,42 @@ class _DocumentIntelligenceMatchingPageState
         });
       }
     }
+  }
+
+  Future<void> _reopenMatch(DocumentLineMatch match) async {
+    setState(() {
+      _isResolving = true;
+      _errorMessage = null;
+    });
+    try {
+      await _service.reopenLineMatch(match.id);
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'No se pudo deshacer match: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isResolving = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _openPackSizeEditor(DocumentLineMatchReview review) async {
+    final product = review.matchedProduct;
+    if (product == null) return;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => _MatchPackSizeDialog(
+        service: _service,
+        review: review,
+        product: product,
+      ),
+    );
+    if (saved == true) await _load();
   }
 
   Future<void> _ignoreMatch(DocumentLineMatch match) async {
@@ -2250,8 +3198,7 @@ class _MatchingConfigCard extends StatelessWidget {
                     onChanged: (value) => onConfigChanged(
                       config.copyWith(
                         minGapToSecondBest:
-                            double.tryParse(value) ??
-                                config.minGapToSecondBest,
+                            double.tryParse(value) ?? config.minGapToSecondBest,
                       ),
                     ),
                   ),
@@ -2266,8 +3213,8 @@ class _MatchingConfigCard extends StatelessWidget {
                 FilterChip(
                   label: const Text('Nombre producto'),
                   selected: config.includeProductName,
-                  onSelected: (value) =>
-                      onConfigChanged(config.copyWith(includeProductName: value)),
+                  onSelected: (value) => onConfigChanged(
+                      config.copyWith(includeProductName: value)),
                 ),
                 FilterChip(
                   label: const Text('Alias vendor'),
@@ -2612,6 +3559,9 @@ class _WorkspaceModuleCardData {
     required this.route,
     required this.originRoute,
     required this.icon,
+    required this.status,
+    required this.statusTone,
+    required this.detail,
   });
 
   final String title;
@@ -2619,7 +3569,12 @@ class _WorkspaceModuleCardData {
   final String route;
   final String originRoute;
   final IconData icon;
+  final String status;
+  final _ModuleStatusTone statusTone;
+  final String detail;
 }
+
+enum _ModuleStatusTone { ready, pending, warning }
 
 class _WorkspaceModuleCard extends StatelessWidget {
   const _WorkspaceModuleCard({required this.data});
@@ -2629,6 +3584,11 @@ class _WorkspaceModuleCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final statusColor = switch (data.statusTone) {
+      _ModuleStatusTone.ready => Colors.green,
+      _ModuleStatusTone.warning => Colors.orange,
+      _ModuleStatusTone.pending => theme.colorScheme.onSurfaceVariant,
+    };
 
     return Card(
       elevation: 0,
@@ -2660,11 +3620,23 @@ class _WorkspaceModuleCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      data.title,
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            data.title,
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _StatusPill(
+                          label: data.status,
+                          color: statusColor,
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 6),
                     Text(
@@ -2674,9 +3646,13 @@ class _WorkspaceModuleCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    Text(
-                      'Ruta original: ${data.originRoute}',
-                      style: theme.textTheme.bodySmall,
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        _TagChip(label: data.detail),
+                        _TagChip(label: 'Origen Test-2: ${data.originRoute}'),
+                      ],
                     ),
                   ],
                 ),
@@ -2685,6 +3661,254 @@ class _WorkspaceModuleCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _StatusPill extends StatelessWidget {
+  const _StatusPill({
+    required this.label,
+    required this.color,
+  });
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w700,
+            ),
+      ),
+    );
+  }
+}
+
+class _ReadinessPanel extends StatelessWidget {
+  const _ReadinessPanel({
+    required this.readiness,
+    required this.summary,
+    required this.suggestedRoute,
+    required this.suggestedLabel,
+    required this.isChecking,
+    required this.onRunCheck,
+  });
+
+  final int readiness;
+  final DocumentIntelligenceWorkspaceSummary summary;
+  final String suggestedRoute;
+  final String suggestedLabel;
+  final bool isChecking;
+  final VoidCallback onRunCheck;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final checks = <_ReadinessCheck>[
+      _ReadinessCheck(
+        label: 'ERP source',
+        ready: summary.productCount > 0,
+        detail: '${summary.productCount} productos',
+      ),
+      _ReadinessCheck(
+        label: 'ERP output',
+        ready: summary.productCount > 0,
+        detail: 'columnas destino',
+      ),
+      _ReadinessCheck(
+        label: 'Vendor',
+        ready: summary.supplierCount > 0,
+        detail: '${summary.supplierCount} proveedores',
+      ),
+      _ReadinessCheck(
+        label: 'Extraction Config',
+        ready: summary.configCount > 0,
+        detail: '${summary.configCount} configs',
+      ),
+      _ReadinessCheck(
+        label: 'Read & Transform',
+        ready: summary.ingestionCount > 0,
+        detail: '${summary.ingestionCount} ingestas',
+      ),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.55),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Setup Readiness',
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Paridad Test-2 con fuente ERP integrada.',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                '$readiness%',
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          LinearProgressIndicator(value: readiness / 100),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: checks
+                .map(
+                  (check) => _ReadinessChip(check: check),
+                )
+                .toList(growable: false),
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: [
+              FilledButton.icon(
+                onPressed: () => context.go(suggestedRoute),
+                icon: const Icon(Icons.arrow_forward),
+                label: Text(suggestedLabel),
+              ),
+              OutlinedButton.icon(
+                onPressed: isChecking ? null : onRunCheck,
+                icon: isChecking
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.health_and_safety_outlined),
+                label: Text(isChecking ? 'Probando...' : 'Probar pipeline'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ReadinessCheckDialog extends StatelessWidget {
+  const _ReadinessCheckDialog({required this.checks});
+
+  final List<DocumentIntelligenceReadinessCheck> checks;
+
+  @override
+  Widget build(BuildContext context) {
+    final failed = checks.where((check) => !check.ok).toList(growable: false);
+    return AlertDialog(
+      title: Text(
+        failed.isEmpty ? 'Pipeline listo' : 'Pipeline con pendientes',
+      ),
+      content: SizedBox(
+        width: 720,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: checks
+                .map(
+                  (check) => ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      check.ok
+                          ? Icons.check_circle_outline
+                          : Icons.error_outline,
+                      color: check.ok ? Colors.green : Colors.red,
+                    ),
+                    title: Text(check.label),
+                    subtitle: Text(check.detail),
+                  ),
+                )
+                .toList(growable: false),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cerrar'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ReadinessCheck {
+  const _ReadinessCheck({
+    required this.label,
+    required this.ready,
+    required this.detail,
+  });
+
+  final String label;
+  final bool ready;
+  final String detail;
+}
+
+class _ReadinessChip extends StatelessWidget {
+  const _ReadinessChip({required this.check});
+
+  final _ReadinessCheck check;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = check.ready ? Colors.green : Colors.orange;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            check.ready ? Icons.check_circle_outline : Icons.pending_outlined,
+            size: 16,
+            color: color,
+          ),
+          const SizedBox(width: 6),
+          Text('${check.label}: ${check.detail}'),
+        ],
       ),
     );
   }
@@ -2945,6 +4169,27 @@ class _ErrorBanner extends StatelessWidget {
   }
 }
 
+class _InfoBanner extends StatelessWidget {
+  const _InfoBanner({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      color: theme.colorScheme.primaryContainer.withValues(alpha: 0.55),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Text(
+          message,
+          style: TextStyle(color: theme.colorScheme.onPrimaryContainer),
+        ),
+      ),
+    );
+  }
+}
+
 class _VendorProfileCard extends StatelessWidget {
   const _VendorProfileCard({
     required this.vendor,
@@ -2998,91 +4243,12 @@ class _VendorProfileCard extends StatelessWidget {
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
-                      children:
-                          methods.map((method) => _TagChip(label: method)).toList(),
+                      children: methods
+                          .map((method) => _TagChip(label: method))
+                          .toList(),
                     ),
                 ],
               ),
-            ),
-            IconButton(
-              tooltip: 'Editar',
-              onPressed: onEdit,
-              icon: const Icon(Icons.edit_outlined),
-            ),
-            IconButton(
-              tooltip: 'Eliminar',
-              onPressed: onDelete,
-              icon: const Icon(Icons.delete_outline),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ErpCard extends StatelessWidget {
-  const _ErpCard({
-    required this.erp,
-    this.onSetDefault,
-    this.onEdit,
-    this.onDelete,
-  });
-
-  final DocumentIntelligenceErpProfile erp;
-  final VoidCallback? onSetDefault;
-  final VoidCallback? onEdit;
-  final VoidCallback? onDelete;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-          color: Theme.of(context)
-              .colorScheme
-              .outlineVariant
-              .withValues(alpha: 0.45),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Icon(Icons.account_tree_outlined),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    erp.name,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text('${erp.columns.length} columnas'),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      if (erp.isDefault) const _TagChip(label: 'Default'),
-                      ...erp.columns
-                          .take(6)
-                          .map((column) => _TagChip(label: column.name)),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            TextButton(
-              onPressed: onSetDefault,
-              child: const Text('Default'),
             ),
             IconButton(
               tooltip: 'Editar',
@@ -3208,6 +4374,22 @@ class _ConfigEditorDialog extends StatefulWidget {
 }
 
 class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
+  static const List<String> _canonicalErpColumns = [
+    'SKU',
+    'Nombre Interno',
+    'Cantidad',
+    'Costo Unitario',
+  ];
+  static const List<String> _coreMappingColumns = [
+    'sku',
+    'name',
+    'vendorName',
+    'vendorSupplier',
+    'vendorPackSize',
+    'vendorUoM',
+    'vendorMethod',
+  ];
+
   late final TextEditingController _nameController;
   late final TextEditingController _postPromptController;
   late final TextEditingController _columnConfigController;
@@ -3230,8 +4412,7 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
   List<DocumentRowFilter> _rowFilters = const <DocumentRowFilter>[];
   List<DocumentExtractionVariable> _variables =
       const <DocumentExtractionVariable>[];
-  List<DocumentColumnMapping> _columnMappings =
-      const <DocumentColumnMapping>[];
+  List<DocumentColumnMapping> _columnMappings = const <DocumentColumnMapping>[];
   List<String> _totalValueColumns = const <String>[];
   DocumentIntelligenceVendorProfile? _vendorProfile;
 
@@ -3285,33 +4466,30 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
     return methodColumns ?? const <String>[];
   }
 
-  List<DocumentExtractionVariable> get _availableExtractedVariables => _variables
-      .where((variable) => variable.category != 'custom_numeric')
-      .toList(growable: false);
+  List<DocumentExtractionVariable> get _availableExtractedVariables =>
+      _variables
+          .where((variable) => variable.category != 'custom_numeric')
+          .toList(growable: false);
 
   List<String> get _mappingColumns {
+    final columns = <String>{..._coreMappingColumns};
     try {
       final decoded = jsonDecode(_columnConfigController.text.trim());
-      if (decoded is! Map) return const <String>[];
+      if (decoded is! Map) return columns.toList(growable: false);
       final config = DocumentColumnConfig.fromJson(
         Map<String, dynamic>.from(decoded),
       );
-      return config.columns
+      columns.addAll(config.columns
           .where((column) => column.selected)
-          .map((column) => column.newName.isEmpty
-              ? column.originalName
-              : column.newName)
-          .toList(growable: false);
-    } catch (_) {
-      return const <String>[];
-    }
-  }
-
-  DocumentIntelligenceErpProfile? get _selectedErp {
-    for (final erp in widget.erps) {
-      if (erp.id == _erpId) return erp;
-    }
-    return null;
+          .map((column) =>
+              column.newName.isEmpty ? column.originalName : column.newName)
+          .where((column) => column.trim().isNotEmpty));
+    } catch (_) {}
+    columns.addAll(_columnMappings
+        .map((mapping) => mapping.mappingColumn)
+        .whereType<String>()
+        .where((column) => column.trim().isNotEmpty));
+    return columns.toList(growable: false);
   }
 
   Future<void> _loadVendorProfile() async {
@@ -3340,23 +4518,38 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
   }
 
   void _syncMappingsToErp() {
-    final erp = _selectedErp;
-    if (erp == null) return;
     final byColumn = {
       for (final mapping in _columnMappings) mapping.erpColumn: mapping,
     };
-    _columnMappings = erp.columns
+    _columnMappings = _canonicalErpColumns
         .map(
-          (column) => byColumn[column.name] ??
-              DocumentColumnMapping(
-                erpColumn: column.name,
-                type: 'blank',
-              ),
+          (column) => byColumn[column] ?? _defaultCanonicalMapping(column),
         )
         .toList(growable: false);
     _totalValueColumns = _totalValueColumns
-        .where((column) => erp.columns.any((item) => item.name == column))
+        .where((column) => _canonicalErpColumns.contains(column))
         .toList(growable: false);
+  }
+
+  DocumentColumnMapping _defaultCanonicalMapping(String column) {
+    if (column == 'SKU') {
+      return DocumentColumnMapping(
+        erpColumn: column,
+        type: 'mapping',
+        mappingColumn: 'sku',
+      );
+    }
+    if (column == 'Nombre Interno') {
+      return DocumentColumnMapping(
+        erpColumn: column,
+        type: 'mapping',
+        mappingColumn: 'name',
+      );
+    }
+    return DocumentColumnMapping(
+      erpColumn: column,
+      type: 'blank',
+    );
   }
 
   String _sourceRefToSelection(DocumentTemplateSourceRef ref) {
@@ -3388,10 +4581,6 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
       return;
     }
     final erpId = _erpId;
-    if (erpId == null || erpId.isEmpty) {
-      setState(() => _error = 'Elige un ERP.');
-      return;
-    }
 
     setState(() {
       _isSaving = true;
@@ -3420,7 +4609,7 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
       await widget.service.saveSupplierConfig(
         id: widget.config?.id,
         supplierId: supplierId,
-        erpId: erpId,
+        erpId: erpId?.isEmpty == true ? null : erpId,
         method: _method,
         template: template,
         isActive: _isActive,
@@ -3627,8 +4816,8 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
                             const SizedBox(width: 12),
                             Expanded(
                               child: TextFormField(
-                                key:
-                                    ValueKey('field-label-$index-${field.label}'),
+                                key: ValueKey(
+                                    'field-label-$index-${field.label}'),
                                 initialValue: field.label,
                                 decoration: const InputDecoration(
                                   labelText: 'Etiqueta',
@@ -3758,8 +4947,7 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
                               labelText: 'Separador miles',
                               border: OutlineInputBorder(),
                             ),
-                            onChanged: (value) =>
-                                _thousandsSeparator = value,
+                            onChanged: (value) => _thousandsSeparator = value,
                           ),
                         ),
                         const SizedBox(width: 12),
@@ -3803,7 +4991,8 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 12),
                             child: ListTile(
-                              tileColor: theme.colorScheme.surfaceContainerHighest
+                              tileColor: theme
+                                  .colorScheme.surfaceContainerHighest
                                   .withValues(alpha: 0.35),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(12),
@@ -3915,8 +5104,7 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
                                                 mapping.invoiceColumn,
                                             mappingColumn:
                                                 mapping.mappingColumn,
-                                            variableName:
-                                                mapping.variableName,
+                                            variableName: mapping.variableName,
                                             formula: mapping.formula,
                                             decimals: mapping.decimals,
                                           );
@@ -3933,8 +5121,7 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
                                           labelText: 'Decimals',
                                           border: OutlineInputBorder(),
                                         ),
-                                        keyboardType:
-                                            TextInputType.number,
+                                        keyboardType: TextInputType.number,
                                         onChanged: (value) => setState(() {
                                           _columnMappings[index] =
                                               DocumentColumnMapping(
@@ -3944,8 +5131,7 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
                                                 mapping.invoiceColumn,
                                             mappingColumn:
                                                 mapping.mappingColumn,
-                                            variableName:
-                                                mapping.variableName,
+                                            variableName: mapping.variableName,
                                             formula: mapping.formula,
                                             decimals:
                                                 int.tryParse(value.trim()),
@@ -3977,8 +5163,7 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
                                         erpColumn: mapping.erpColumn,
                                         type: mapping.type,
                                         invoiceColumn: value,
-                                        mappingColumn:
-                                            mapping.mappingColumn,
+                                        mappingColumn: mapping.mappingColumn,
                                         variableName: mapping.variableName,
                                         formula: mapping.formula,
                                         decimals: mapping.decimals,
@@ -4005,8 +5190,7 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
                                           DocumentColumnMapping(
                                         erpColumn: mapping.erpColumn,
                                         type: mapping.type,
-                                        invoiceColumn:
-                                            mapping.invoiceColumn,
+                                        invoiceColumn: mapping.invoiceColumn,
                                         mappingColumn: value,
                                         variableName: mapping.variableName,
                                         formula: mapping.formula,
@@ -4034,10 +5218,8 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
                                           DocumentColumnMapping(
                                         erpColumn: mapping.erpColumn,
                                         type: mapping.type,
-                                        invoiceColumn:
-                                            mapping.invoiceColumn,
-                                        mappingColumn:
-                                            mapping.mappingColumn,
+                                        invoiceColumn: mapping.invoiceColumn,
+                                        mappingColumn: mapping.mappingColumn,
                                         variableName: value,
                                         formula: mapping.formula,
                                         decimals: mapping.decimals,
@@ -4056,10 +5238,8 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
                                           DocumentColumnMapping(
                                         erpColumn: mapping.erpColumn,
                                         type: mapping.type,
-                                        invoiceColumn:
-                                            mapping.invoiceColumn,
-                                        mappingColumn:
-                                            mapping.mappingColumn,
+                                        invoiceColumn: mapping.invoiceColumn,
+                                        mappingColumn: mapping.mappingColumn,
                                         variableName: mapping.variableName,
                                         formula: value,
                                         decimals: mapping.decimals,
@@ -4172,8 +5352,9 @@ class _ConfigEditorDialogState extends State<_ConfigEditorDialog> {
                       children: [
                         Expanded(
                           child: DropdownButtonFormField<String>(
-                            initialValue:
-                                _newFilterColumn.isEmpty ? null : _newFilterColumn,
+                            initialValue: _newFilterColumn.isEmpty
+                                ? null
+                                : _newFilterColumn,
                             decoration: const InputDecoration(
                               labelText: 'Nueva columna',
                               border: OutlineInputBorder(),
@@ -4499,8 +5680,9 @@ class _VariableEditorDialogState extends State<_VariableEditorDialog> {
         method: _category == 'custom_numeric' ? 'custom_numeric' : _method,
         type: _type,
         active: _active,
-        numericValue:
-            _category == 'custom_numeric' ? num.tryParse(_numericController.text.trim()) : null,
+        numericValue: _category == 'custom_numeric'
+            ? num.tryParse(_numericController.text.trim())
+            : null,
         sourceColumn: _category == 'custom_numeric'
             ? null
             : (_sourceColumn.trim().isEmpty ? null : _sourceColumn),
@@ -4547,7 +5729,8 @@ class _VariableEditorDialogState extends State<_VariableEditorDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text(widget.variable == null ? 'Agregar variable' : 'Editar variable'),
+      title: Text(
+          widget.variable == null ? 'Agregar variable' : 'Editar variable'),
       content: SizedBox(
         width: 820,
         child: SingleChildScrollView(
@@ -4620,7 +5803,8 @@ class _VariableEditorDialogState extends State<_VariableEditorDialog> {
                         ),
                         items: const [
                           DropdownMenuItem(value: 'ai', child: Text('AI')),
-                          DropdownMenuItem(value: 'regex', child: Text('Regex')),
+                          DropdownMenuItem(
+                              value: 'regex', child: Text('Regex')),
                           DropdownMenuItem(
                             value: 'value_map',
                             child: Text('Value Map'),
@@ -4649,7 +5833,8 @@ class _VariableEditorDialogState extends State<_VariableEditorDialog> {
                             value: 'integer',
                             child: Text('Integer'),
                           ),
-                          DropdownMenuItem(value: 'float', child: Text('Float')),
+                          DropdownMenuItem(
+                              value: 'float', child: Text('Float')),
                           DropdownMenuItem(
                             value: 'boolean',
                             child: Text('Boolean'),
@@ -4664,8 +5849,7 @@ class _VariableEditorDialogState extends State<_VariableEditorDialog> {
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                  initialValue:
-                      _sourceColumn.isEmpty ? null : _sourceColumn,
+                  initialValue: _sourceColumn.isEmpty ? null : _sourceColumn,
                   decoration: const InputDecoration(
                     labelText: 'Invoice column',
                     border: OutlineInputBorder(),
@@ -4973,168 +6157,6 @@ class _VariableEditorDialogState extends State<_VariableEditorDialog> {
   }
 }
 
-class _ErpEditorDialog extends StatefulWidget {
-  const _ErpEditorDialog({
-    required this.service,
-    this.erp,
-  });
-
-  final DocumentIntelligenceService service;
-  final DocumentIntelligenceErpProfile? erp;
-
-  @override
-  State<_ErpEditorDialog> createState() => _ErpEditorDialogState();
-}
-
-class _ErpEditorDialogState extends State<_ErpEditorDialog> {
-  late final TextEditingController _nameController;
-  bool _isSaving = false;
-  String? _error;
-  List<String> _columns = const <String>[];
-
-  @override
-  void initState() {
-    super.initState();
-    _nameController = TextEditingController(text: widget.erp?.name ?? '');
-    _columns = (widget.erp?.columns ?? const <DocumentIntelligenceErpColumn>[])
-        .map((column) => column.name)
-        .toList(growable: false);
-  }
-
-  @override
-  void dispose() {
-    _nameController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    setState(() {
-      _isSaving = true;
-      _error = null;
-    });
-    try {
-      await widget.service.saveErpProfile(
-        id: widget.erp?.id,
-        name: _nameController.text.trim(),
-        columns: [
-          for (var i = 0; i < _columns.length; i++)
-            DocumentIntelligenceErpColumn(
-              name: _columns[i].trim(),
-              order: i,
-            ),
-        ],
-      );
-      if (mounted) Navigator.of(context).pop(true);
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = 'No se pudo guardar ERP: $error';
-      });
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isSaving = false;
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.erp == null ? 'Crear ERP' : 'Editar ERP'),
-      content: SizedBox(
-        width: 720,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (_error != null) ...[
-              _ErrorBanner(message: _error!),
-              const SizedBox(height: 12),
-            ],
-            TextField(
-              controller: _nameController,
-              decoration: const InputDecoration(
-                labelText: 'Nombre ERP',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 12),
-            _ConfigSectionCard(
-              title: 'Columnas ERP',
-              subtitle: 'Lista ordenada de output columns.',
-              trailing: OutlinedButton.icon(
-                onPressed: () => setState(() {
-                  _columns = [..._columns, ''];
-                }),
-                icon: const Icon(Icons.add),
-                label: const Text('Agregar'),
-              ),
-              child: Column(
-                children: [
-                  if (_columns.isEmpty)
-                    const _EmptyPanel(
-                      title: 'Sin columnas',
-                      description: 'Agrega columnas para este ERP.',
-                    )
-                  else
-                    ..._columns.asMap().entries.map((entry) {
-                      final index = entry.key;
-                      final column = entry.value;
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: Row(
-                          children: [
-                            SizedBox(
-                              width: 36,
-                              child: Text('${index + 1}'),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: TextFormField(
-                                key: ValueKey('erp-col-$index-$column'),
-                                initialValue: column,
-                                decoration: const InputDecoration(
-                                  labelText: 'Nombre columna',
-                                  border: OutlineInputBorder(),
-                                ),
-                                onChanged: (value) => setState(() {
-                                  _columns[index] = value;
-                                }),
-                              ),
-                            ),
-                            IconButton(
-                              onPressed: () => setState(() {
-                                final next = List<String>.from(_columns);
-                                next.removeAt(index);
-                                _columns = next;
-                              }),
-                              icon: const Icon(Icons.delete_outline),
-                            ),
-                          ],
-                        ),
-                      );
-                    }),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
-          child: const Text('Cancelar'),
-        ),
-        FilledButton(
-          onPressed: _isSaving ? null : _save,
-          child: Text(_isSaving ? 'Guardando...' : 'Guardar'),
-        ),
-      ],
-    );
-  }
-}
-
 class _VendorEditorDialog extends StatefulWidget {
   const _VendorEditorDialog({
     required this.service,
@@ -5265,7 +6287,8 @@ class _VendorEditorDialogState extends State<_VendorEditorDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text(widget.vendor == null ? 'Configurar vendor' : 'Editar vendor'),
+      title:
+          Text(widget.vendor == null ? 'Configurar vendor' : 'Editar vendor'),
       content: SizedBox(
         width: 760,
         child: _isLoading
@@ -5323,7 +6346,8 @@ class _VendorEditorDialogState extends State<_VendorEditorDialog> {
                     ),
                     const SizedBox(height: 12),
                     ...const ['image', 'xml', 'pdf'].map((method) {
-                      final columns = _methodColumns[method] ?? const <String>[];
+                      final columns =
+                          _methodColumns[method] ?? const <String>[];
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 12),
                         child: _ConfigSectionCard(
@@ -5353,8 +6377,7 @@ class _VendorEditorDialogState extends State<_VendorEditorDialog> {
                                   final index = entry.key;
                                   final column = entry.value;
                                   return Padding(
-                                    padding:
-                                        const EdgeInsets.only(bottom: 12),
+                                    padding: const EdgeInsets.only(bottom: 12),
                                     child: Row(
                                       children: [
                                         SizedBox(
@@ -5393,7 +6416,8 @@ class _VendorEditorDialogState extends State<_VendorEditorDialog> {
                                               method: next,
                                             };
                                           }),
-                                          icon: const Icon(Icons.delete_outline),
+                                          icon:
+                                              const Icon(Icons.delete_outline),
                                         ),
                                       ],
                                     ),
@@ -5429,6 +6453,16 @@ class _LineMatchCard extends StatelessWidget {
     this.onResolve,
     this.onAcceptSuggested,
     this.onIgnore,
+    this.onAcceptCandidate,
+    this.onEditPackSizes,
+    this.onEditAlias,
+    this.onEditProductCompat,
+    this.onEditCandidateAlias,
+    this.onEditCandidateCompat,
+    this.onUndo,
+    this.queuePosition,
+    this.usedProductIds = const <String>{},
+    this.productsWithAliases = const <String>{},
   });
 
   final DocumentLineMatch match;
@@ -5436,9 +6470,21 @@ class _LineMatchCard extends StatelessWidget {
   final VoidCallback? onResolve;
   final VoidCallback? onAcceptSuggested;
   final VoidCallback? onIgnore;
+  final ValueChanged<DocumentMatchCandidate>? onAcceptCandidate;
+  final VoidCallback? onEditPackSizes;
+  final VoidCallback? onEditAlias;
+  final VoidCallback? onEditProductCompat;
+  final ValueChanged<DocumentMatchCandidate>? onEditCandidateAlias;
+  final ValueChanged<DocumentMatchCandidate>? onEditCandidateCompat;
+  final VoidCallback? onUndo;
+  final int? queuePosition;
+  final Set<String> usedProductIds;
+  final Set<String> productsWithAliases;
 
   @override
   Widget build(BuildContext context) {
+    final matchedProduct = review?.matchedProduct;
+    final candidates = review?.candidates ?? const <DocumentMatchCandidate>[];
     return Card(
       elevation: 0,
       shape: RoundedRectangleBorder(
@@ -5468,8 +6514,16 @@ class _LineMatchCard extends StatelessWidget {
               children: [
                 _TagChip(label: 'Estado: ${match.resolutionStatus}'),
                 _TagChip(label: 'Línea: ${match.lineIndex + 1}'),
+                if (queuePosition != null)
+                  _TagChip(
+                    label: queuePosition == 1
+                        ? 'Siguiente'
+                        : 'Queue $queuePosition',
+                  ),
                 if (review != null)
                   _TagChip(label: 'Decision: ${review!.decision}'),
+                if (review != null)
+                  _TagChip(label: 'Gap: ${review!.gap.toStringAsFixed(2)}'),
                 if (match.matchScore != null)
                   _TagChip(
                     label: 'Score: ${match.matchScore!.toStringAsFixed(2)}',
@@ -5478,58 +6532,49 @@ class _LineMatchCard extends StatelessWidget {
                   _TagChip(label: 'Producto: ${match.matchedProductId}'),
               ],
             ),
-            if (review?.bestCandidate != null) ...[
+            if (matchedProduct != null) ...[
               const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Theme.of(context)
-                      .colorScheme
-                      .surfaceContainerHighest
-                      .withValues(alpha: 0.35),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(Icons.auto_awesome_outlined, size: 18),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            review!.bestCandidate!.product.name,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleSmall
-                                ?.copyWith(fontWeight: FontWeight.w700),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            [
-                              'score ${review!.bestCandidate!.score.toStringAsFixed(2)}',
-                              review!.bestCandidate!.sourceLabel,
-                              if (review!.bestCandidate!.product.matchLabel
-                                      ?.isNotEmpty ==
-                                  true)
-                                'match "${review!.bestCandidate!.product.matchLabel}"',
-                            ].join(' · '),
-                            style:
-                                Theme.of(context).textTheme.bodySmall?.copyWith(
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .onSurfaceVariant,
-                                    ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+              _ResolvedProductPanel(
+                product: matchedProduct,
+                score: match.matchScore,
+                rawAlias: match.rawDescription,
               ),
             ],
-            if (onResolve != null || onIgnore != null) ...[
+            if (candidates.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                candidates.length == 1 ? 'Mejor candidato' : 'Candidatos',
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+              const SizedBox(height: 8),
+              ...candidates.take(3).map(
+                    (candidate) => Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: _CandidatePreviewCard(
+                        candidate: candidate,
+                        inUse: usedProductIds.contains(candidate.product.id) ||
+                            productsWithAliases.contains(candidate.product.id),
+                        onAccept: onAcceptCandidate == null
+                            ? null
+                            : () => onAcceptCandidate!(candidate),
+                        onEditAlias: onEditCandidateAlias == null
+                            ? null
+                            : () => onEditCandidateAlias!(candidate),
+                        onEditProductCompat: onEditCandidateCompat == null
+                            ? null
+                            : () => onEditCandidateCompat!(candidate),
+                      ),
+                    ),
+                  ),
+            ],
+            if (onResolve != null ||
+                onIgnore != null ||
+                onEditPackSizes != null ||
+                onEditAlias != null ||
+                onEditProductCompat != null ||
+                onUndo != null) ...[
               const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
@@ -5547,6 +6592,30 @@ class _LineMatchCard extends StatelessWidget {
                       icon: const Icon(Icons.link),
                       label: const Text('Resolver'),
                     ),
+                  if (onEditPackSizes != null)
+                    OutlinedButton.icon(
+                      onPressed: onEditPackSizes,
+                      icon: const Icon(Icons.straighten_outlined),
+                      label: const Text('Editar UOM'),
+                    ),
+                  if (onEditAlias != null)
+                    OutlinedButton.icon(
+                      onPressed: onEditAlias,
+                      icon: const Icon(Icons.sell_outlined),
+                      label: const Text('Alias'),
+                    ),
+                  if (onEditProductCompat != null)
+                    OutlinedButton.icon(
+                      onPressed: onEditProductCompat,
+                      icon: const Icon(Icons.tune_outlined),
+                      label: const Text('Compat'),
+                    ),
+                  if (onUndo != null)
+                    OutlinedButton.icon(
+                      onPressed: onUndo,
+                      icon: const Icon(Icons.undo_outlined),
+                      label: const Text('Deshacer'),
+                    ),
                   if (onIgnore != null)
                     OutlinedButton.icon(
                       onPressed: onIgnore,
@@ -5559,6 +6628,435 @@ class _LineMatchCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _ResolvedProductPanel extends StatelessWidget {
+  const _ResolvedProductPanel({
+    required this.product,
+    this.score,
+    this.rawAlias,
+  });
+
+  final DocumentProductCandidate product;
+  final double? score;
+  final String? rawAlias;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Theme.of(context)
+            .colorScheme
+            .surfaceContainerHighest
+            .withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.inventory_2_outlined, size: 18),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  product.name,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (product.sku.isNotEmpty)
+                      _TagChip(label: 'SKU ${product.sku}'),
+                    if (product.supplierCode?.isNotEmpty == true)
+                      _TagChip(label: 'Cod ${product.supplierCode}'),
+                    if (product.supplierName?.isNotEmpty == true)
+                      _TagChip(label: product.supplierName!),
+                    if (score != null)
+                      _TagChip(label: 'Score ${score!.toStringAsFixed(2)}'),
+                    _TagChip(label: '${product.vendorNames.length} aliases'),
+                    if (rawAlias?.trim().isNotEmpty == true)
+                      _TagChip(label: 'Alias "${rawAlias!.trim()}"'),
+                  ],
+                ),
+                if (product.vendorNames.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    product.vendorNames
+                        .take(2)
+                        .map(
+                          (alias) => [
+                            alias.name,
+                            if (alias.packSizes.isNotEmpty)
+                              _formatPackSizes(alias.packSizes),
+                          ].join(' · '),
+                        )
+                        .join('  |  '),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CandidatePreviewCard extends StatelessWidget {
+  const _CandidatePreviewCard({
+    required this.candidate,
+    this.inUse = false,
+    this.onAccept,
+    this.onEditAlias,
+    this.onEditProductCompat,
+  });
+
+  final DocumentMatchCandidate candidate;
+  final bool inUse;
+  final VoidCallback? onAccept;
+  final VoidCallback? onEditAlias;
+  final VoidCallback? onEditProductCompat;
+
+  @override
+  Widget build(BuildContext context) {
+    final product = candidate.product;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Theme.of(context)
+            .colorScheme
+            .surfaceContainerHighest
+            .withValues(alpha: 0.22),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: Theme.of(context)
+              .colorScheme
+              .outlineVariant
+              .withValues(alpha: 0.3),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      product.name,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      [
+                        'score ${candidate.score.toStringAsFixed(2)}',
+                        candidate.sourceLabel,
+                        if (product.matchLabel?.isNotEmpty == true)
+                          'match "${product.matchLabel}"',
+                      ].join(' · '),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '${(candidate.score * 100).round()}%',
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (product.sku.isNotEmpty) _TagChip(label: 'SKU ${product.sku}'),
+              if (product.supplierName?.isNotEmpty == true)
+                _TagChip(label: product.supplierName!),
+              if (candidate.exact) const _TagChip(label: 'exacto'),
+              if (candidate.numericConflict) const _TagChip(label: 'conf num'),
+              if (candidate.unitConflict) const _TagChip(label: 'conf uom'),
+              if (candidate.autoBlocked)
+                const _TagChip(label: 'auto bloqueado'),
+              if (inUse) const _TagChip(label: 'en uso'),
+              if (product.vendorNames.isNotEmpty)
+                _TagChip(label: '${product.vendorNames.length} aliases'),
+            ],
+          ),
+          if (product.vendorNames.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              product.vendorNames
+                  .take(2)
+                  .map(
+                    (alias) => [
+                      alias.name,
+                      if (alias.packSizes.isNotEmpty)
+                        _formatPackSizes(alias.packSizes),
+                    ].join(' · '),
+                  )
+                  .join('  |  '),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+          ],
+          if (onAccept != null ||
+              onEditAlias != null ||
+              onEditProductCompat != null) ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (onEditAlias != null)
+                    OutlinedButton.icon(
+                      onPressed: onEditAlias,
+                      icon: const Icon(Icons.sell_outlined),
+                      label: const Text('Alias'),
+                    ),
+                  if (onEditProductCompat != null)
+                    OutlinedButton.icon(
+                      onPressed: onEditProductCompat,
+                      icon: const Icon(Icons.tune_outlined),
+                      label: const Text('Compat'),
+                    ),
+                  if (onAccept != null)
+                    FilledButton.icon(
+                      onPressed: onAccept,
+                      icon: const Icon(Icons.check_circle_outline),
+                      label: const Text('Aceptar'),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+String _formatPackSizes(List<DocumentProductPackSize> packSizes) {
+  return packSizes
+      .take(3)
+      .map(
+        (packSize) => [
+          if (packSize.unitType.isNotEmpty) packSize.unitType else 'base',
+          if (packSize.quantity != null) 'x${packSize.quantity}',
+        ].join(' '),
+      )
+      .join(' · ');
+}
+
+class _MatchPackSizeDialog extends StatefulWidget {
+  const _MatchPackSizeDialog({
+    required this.service,
+    required this.review,
+    required this.product,
+  });
+
+  final DocumentIntelligenceService service;
+  final DocumentLineMatchReview review;
+  final DocumentProductCandidate product;
+
+  @override
+  State<_MatchPackSizeDialog> createState() => _MatchPackSizeDialogState();
+}
+
+class _MatchPackSizeDialogState extends State<_MatchPackSizeDialog> {
+  bool _isSaving = false;
+  String? _error;
+  late List<DocumentProductPackSize> _packSizes;
+
+  @override
+  void initState() {
+    super.initState();
+    final aliasName = widget.review.match.rawDescription.trim().toLowerCase();
+    final alias = widget.product.vendorNames.where((entry) {
+      return entry.name.trim().toLowerCase() == aliasName;
+    }).fold<DocumentProductVendorAlias?>(
+      null,
+      (current, entry) => current ?? entry,
+    );
+    _packSizes = alias?.packSizes.isNotEmpty == true
+        ? List<DocumentProductPackSize>.from(alias!.packSizes)
+        : <DocumentProductPackSize>[
+            const DocumentProductPackSize(unitType: '', quantity: null),
+          ];
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      _isSaving = true;
+      _error = null;
+    });
+    try {
+      await widget.service.saveMatchAliasPackSizes(
+        match: widget.review.match,
+        product: widget.product,
+        packSizes: _packSizes,
+      );
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'No se pudo guardar UOM: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSaving = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Editar UOM alias'),
+      content: SizedBox(
+        width: 720,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                widget.review.match.rawDescription,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                widget.product.name,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                _ErrorBanner(message: _error!),
+              ],
+              const SizedBox(height: 12),
+              FilledButton.tonalIcon(
+                onPressed: _isSaving
+                    ? null
+                    : () => setState(() {
+                          _packSizes = [
+                            ..._packSizes,
+                            const DocumentProductPackSize(
+                              unitType: '',
+                              quantity: null,
+                            ),
+                          ];
+                        }),
+                icon: const Icon(Icons.add),
+                label: const Text('Agregar UOM'),
+              ),
+              const SizedBox(height: 12),
+              ..._packSizes.asMap().entries.map((entry) {
+                final index = entry.key;
+                final packSize = entry.value;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          initialValue: packSize.unitType,
+                          decoration: const InputDecoration(
+                            labelText: 'UOM',
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (value) => setState(() {
+                            _packSizes[index] = DocumentProductPackSize(
+                              unitType: value,
+                              quantity: _packSizes[index].quantity,
+                              otrosCostos: _packSizes[index].otrosCostos,
+                            );
+                          }),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextFormField(
+                          initialValue: packSize.quantity?.toString() ?? '',
+                          decoration: const InputDecoration(
+                            labelText: 'Cantidad',
+                            border: OutlineInputBorder(),
+                          ),
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          onChanged: (value) => setState(() {
+                            _packSizes[index] = DocumentProductPackSize(
+                              unitType: _packSizes[index].unitType,
+                              quantity: value.trim().isEmpty
+                                  ? null
+                                  : double.tryParse(value),
+                              otrosCostos: _packSizes[index].otrosCostos,
+                            );
+                          }),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton(
+                        onPressed: _isSaving || _packSizes.length <= 1
+                            ? null
+                            : () => setState(() {
+                                  _packSizes =
+                                      List<DocumentProductPackSize>.from(
+                                    _packSizes,
+                                  )..removeAt(index);
+                                }),
+                        icon: const Icon(Icons.delete_outline),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: _isSaving ? null : _save,
+          child: Text(_isSaving ? 'Guardando...' : 'Guardar UOM'),
+        ),
+      ],
     );
   }
 }
@@ -5578,6 +7076,9 @@ class _ProductResolveDialog extends StatefulWidget {
 
 class _ProductResolveDialogState extends State<_ProductResolveDialog> {
   late final TextEditingController _searchController;
+  late final TextEditingController _createNameController;
+  late final TextEditingController _createSkuController;
+  late final TextEditingController _createSupplierCodeController;
   bool _isLoading = true;
   bool _isSaving = false;
   String? _error;
@@ -5589,12 +7090,19 @@ class _ProductResolveDialogState extends State<_ProductResolveDialog> {
     super.initState();
     _searchController =
         TextEditingController(text: widget.review.match.rawDescription);
+    _createNameController =
+        TextEditingController(text: widget.review.match.rawDescription);
+    _createSkuController = TextEditingController();
+    _createSupplierCodeController = TextEditingController();
     _search(initialLoad: true);
   }
 
   @override
   void dispose() {
     _searchController.dispose();
+    _createNameController.dispose();
+    _createSkuController.dispose();
+    _createSupplierCodeController.dispose();
     super.dispose();
   }
 
@@ -5613,8 +7121,7 @@ class _ProductResolveDialogState extends State<_ProductResolveDialog> {
       if (!mounted) return;
       setState(() {
         _products = results[0] as List<DocumentProductCandidate>;
-        _suggestions =
-            (results[1] as DocumentLineMatchReview).candidates;
+        _suggestions = (results[1] as DocumentLineMatchReview).candidates;
       });
     } catch (error) {
       if (!mounted) return;
@@ -5661,7 +7168,12 @@ class _ProductResolveDialogState extends State<_ProductResolveDialog> {
       _error = null;
     });
     try {
-      await widget.service.createProductFromLineMatch(widget.review.match.id);
+      await widget.service.createProductFromLineMatch(
+        widget.review.match.id,
+        name: _createNameController.text.trim(),
+        sku: _createSkuController.text.trim(),
+        supplierCode: _createSupplierCodeController.text.trim(),
+      );
       if (mounted) Navigator.of(context).pop(true);
     } catch (error) {
       if (!mounted) return;
@@ -5682,12 +7194,31 @@ class _ProductResolveDialogState extends State<_ProductResolveDialog> {
     return AlertDialog(
       title: const Text('Resolver linea'),
       content: SizedBox(
-        width: 720,
+        width: 820,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(widget.review.match.rawDescription),
+            Text(
+              widget.review.match.rawDescription,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _TagChip(label: 'Linea ${widget.review.match.lineIndex + 1}'),
+                if (widget.review.bestCandidate != null)
+                  _TagChip(
+                    label:
+                        'Top ${widget.review.bestCandidate!.score.toStringAsFixed(2)}',
+                  ),
+                _TagChip(label: 'Gap ${widget.review.gap.toStringAsFixed(2)}'),
+              ],
+            ),
             if (_suggestions.isNotEmpty) ...[
               const SizedBox(height: 12),
               Text(
@@ -5697,33 +7228,24 @@ class _ProductResolveDialogState extends State<_ProductResolveDialog> {
                     ),
               ),
               const SizedBox(height: 8),
-              ..._suggestions.take(3).map((candidate) => ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(candidate.product.name),
-                    subtitle: Text(
-                      [
-                        'score ${candidate.score.toStringAsFixed(2)}',
-                        candidate.sourceLabel,
-                        if (candidate.product.matchLabel?.isNotEmpty == true)
-                          candidate.product.matchLabel!,
-                      ].join(' · '),
-                    ),
-                    trailing: FilledButton(
-                      onPressed:
-                          _isSaving ? null : () => _resolve(candidate.product),
-                      child: const Text('Usar'),
+              ..._suggestions.take(3).map((candidate) => Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: _ResolveCandidateTile(
+                      candidate: candidate,
+                      isSaving: _isSaving,
+                      onUse: () => _resolve(candidate.product),
                     ),
                   )),
               const Divider(height: 24),
             ],
-            const SizedBox(height: 12),
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: TextField(
                     controller: _searchController,
                     decoration: const InputDecoration(
-                      labelText: 'Buscar producto',
+                      labelText: 'Buscar producto o alias',
                       border: OutlineInputBorder(),
                     ),
                     onSubmitted: (_) => _search(),
@@ -5751,7 +7273,8 @@ class _ProductResolveDialogState extends State<_ProductResolveDialog> {
             else if (_products.isEmpty)
               const _EmptyPanel(
                 title: 'Sin candidatos',
-                description: 'Prueba con menos palabras o con el SKU.',
+                description:
+                    'Prueba con menos palabras, SKU o alias de proveedor.',
               )
             else
               Flexible(
@@ -5761,29 +7284,61 @@ class _ProductResolveDialogState extends State<_ProductResolveDialog> {
                   separatorBuilder: (_, __) => const Divider(height: 1),
                   itemBuilder: (context, index) {
                     final product = _products[index];
-                    return ListTile(
-                      title: Text(product.name),
-                      subtitle: Text(
-                        [
-                          if (product.sku.isNotEmpty) 'SKU ${product.sku}',
-                          if (product.supplierName?.isNotEmpty == true)
-                            product.supplierName!,
-                          'Costo ${product.cost.toStringAsFixed(0)}',
-                        ].join(' · '),
-                      ),
-                      trailing: FilledButton(
-                        onPressed: _isSaving ? null : () => _resolve(product),
-                        child: const Text('Usar'),
-                      ),
+                    return _ProductSearchTile(
+                      product: product,
+                      isSaving: _isSaving,
+                      onUse: () => _resolve(product),
                     );
                   },
                 ),
               ),
+            const SizedBox(height: 16),
+            Text(
+              'Crear producto nuevo',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: TextField(
+                    controller: _createNameController,
+                    decoration: const InputDecoration(
+                      labelText: 'Nombre',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _createSkuController,
+                    decoration: const InputDecoration(
+                      labelText: 'SKU',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _createSupplierCodeController,
+                    decoration: const InputDecoration(
+                      labelText: 'Cod proveedor',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ],
         ),
       ),
       actions: [
-        TextButton.icon(
+        FilledButton.icon(
           onPressed: _isSaving ? null : _createProduct,
           icon: const Icon(Icons.add_box_outlined),
           label: const Text('Crear producto'),
@@ -5793,6 +7348,98 @@ class _ProductResolveDialogState extends State<_ProductResolveDialog> {
           child: const Text('Cerrar'),
         ),
       ],
+    );
+  }
+}
+
+class _ResolveCandidateTile extends StatelessWidget {
+  const _ResolveCandidateTile({
+    required this.candidate,
+    required this.isSaving,
+    required this.onUse,
+  });
+
+  final DocumentMatchCandidate candidate;
+  final bool isSaving;
+  final VoidCallback onUse;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Theme.of(context)
+            .colorScheme
+            .surfaceContainerHighest
+            .withValues(alpha: 0.25),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: _CandidatePreviewCard(candidate: candidate)),
+          const SizedBox(width: 12),
+          FilledButton(
+            onPressed: isSaving ? null : onUse,
+            child: const Text('Usar'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ProductSearchTile extends StatelessWidget {
+  const _ProductSearchTile({
+    required this.product,
+    required this.isSaving,
+    required this.onUse,
+  });
+
+  final DocumentProductCandidate product;
+  final bool isSaving;
+  final VoidCallback onUse;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(vertical: 8),
+      title: Text(product.name),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SizedBox(height: 4),
+          Text(
+            [
+              if (product.sku.isNotEmpty) 'SKU ${product.sku}',
+              if (product.supplierCode?.isNotEmpty == true)
+                'Cod ${product.supplierCode}',
+              if (product.supplierName?.isNotEmpty == true)
+                product.supplierName!,
+              'Costo ${product.cost.toStringAsFixed(0)}',
+            ].join(' · '),
+          ),
+          if (product.vendorNames.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _TagChip(label: '${product.vendorNames.length} aliases'),
+                if (product.vendorNames.first.packSizes.isNotEmpty)
+                  _TagChip(
+                    label:
+                        _formatPackSizes(product.vendorNames.first.packSizes),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+      trailing: FilledButton(
+        onPressed: isSaving ? null : onUse,
+        child: const Text('Usar'),
+      ),
     );
   }
 }
@@ -5853,8 +7500,4 @@ class _LineageIngestionCard extends StatelessWidget {
       ),
     );
   }
-}
-
-Widget _summaryMetrics(DocumentIntelligenceWorkspaceSummary summary) {
-  return _SummaryGrid(summary: summary);
 }

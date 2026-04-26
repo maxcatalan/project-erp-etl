@@ -125,7 +125,8 @@ class AuthService extends ChangeNotifier {
         }
       } else {
         // For desktop/mobile, use deep link
-        redirectTo = 'io.supabase.vinabikeerp://login-callback/';
+        const supabaseScheme = String.fromEnvironment('SUPABASE_AUTH_REDIRECT_SCHEME', defaultValue: 'io.supabase.proyectoerpetlerp');
+        redirectTo = '$supabaseScheme://login-callback/';
       }
 
       final response = await _client.auth.signInWithOAuth(
@@ -226,7 +227,8 @@ class AuthService extends ChangeNotifier {
       }
     } else {
       // For desktop/mobile, use deep link
-      redirectTo = 'io.supabase.vinabikeerp://reset-password/';
+      const supabaseScheme2 = String.fromEnvironment('SUPABASE_AUTH_REDIRECT_SCHEME', defaultValue: 'io.supabase.proyectoerpetlerp');
+      redirectTo = '$supabaseScheme2://reset-password/';
     }
 
     await _client.auth.resetPasswordForEmail(

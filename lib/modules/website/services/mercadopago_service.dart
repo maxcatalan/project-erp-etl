@@ -359,7 +359,8 @@ class MercadoPagoService extends ChangeNotifier {
       }
     }
 
-    return 'https://vinabike-store.web.app';
+    const fallback = String.fromEnvironment('PUBLIC_STORE_URL', defaultValue: '');
+    return fallback.isNotEmpty ? fallback : 'http://localhost';
   }
 
   String _buildReturnUrl({required String orderId, required String status}) {

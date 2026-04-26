@@ -204,6 +204,16 @@ const List<_StockAdjustmentReasonOption> _stockAdjustmentReasonOptions = [
   ),
 ];
 
+const Map<int, String> _dteTaxOptions = {
+  15: 'Artículos de lujo 15%',
+  23: 'Bebidas alcohólicas 31.5%',
+  24: 'Vinos y cervezas 20.5%',
+  25: 'Bebidas analcohólicas 10%',
+  26: 'Vehículos',
+  27: 'ILA alcohólicas 31.5%',
+  271: 'ILA analcohólicas 10%',
+};
+
 class _ProductFormPageState extends State<ProductFormPage>
     with TickerProviderStateMixin {
   final _formKey = GlobalKey<FormState>();
@@ -230,6 +240,7 @@ class _ProductFormPageState extends State<ProductFormPage>
   String? _selectedSupplierId;
   List<category_models.Category> _categories = [];
   List<Supplier> _suppliers = [];
+  List<ProductVendorAlias> _vendorAliases = [];
   List<ProductBrand> _brands = [];
   bool _isLoadingBrands = false;
   String? _selectedBrandId;
@@ -939,6 +950,9 @@ class _ProductFormPageState extends State<ProductFormPage>
         _minStockController.text = product.minStockLevel.toString();
         _selectedCategoryId = product.categoryId;
         _selectedSupplierId = product.supplierId;
+        _vendorAliases = product.vendorNames
+            .map((alias) => alias.normalized())
+            .toList(growable: true);
         _selectedProductType = product.productType;
         _selectedPurchaseTreatment = product.purchaseTreatment;
         _isActive = product.isActive;
@@ -3849,6 +3863,13 @@ class _ProductFormPageState extends State<ProductFormPage>
 
   Future<void> _saveProduct() async {
     if (!_formKey.currentState!.validate()) return;
+    final vendorAliasError = _validateVendorAliases();
+    if (vendorAliasError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(vendorAliasError), backgroundColor: Colors.red),
+      );
+      return;
+    }
 
     final requiresInventoryConversion = _requiresInventoryConversion;
     String? conversionReason;
@@ -3856,6 +3877,7 @@ class _ProductFormPageState extends State<ProductFormPage>
       conversionReason = await _promptInventoryConversionReason();
       if (conversionReason == null) return;
     }
+    if (!mounted) return;
 
     FocusScope.of(context).unfocus();
     setState(() => _isSaving = true);
@@ -4047,6 +4069,9 @@ class _ProductFormPageState extends State<ProductFormPage>
         isGoogleMerchant: normalizedGoogleMerchant,
         purchaseTreatment: _selectedPurchaseTreatment,
         productType: _selectedProductType,
+        vendorNames: _normalizedVendorAliases(),
+        impuestosAdicionales: const [],
+        otrosCostos: const [],
         // Set configuration
         isSet: _isSet,
         setType: _setType?.name,
@@ -4780,6 +4805,15 @@ class _ProductFormPageState extends State<ProductFormPage>
               _isServiceForm ? 'Identidad del servicio' : 'Información básica',
           children: _buildBasicInfoFields(theme),
         ),
+        if (!_isServiceForm) ...[
+          const SizedBox(height: 16),
+          _buildSectionCard(
+            theme,
+            icon: Icons.receipt_long_outlined,
+            title: 'Nombre de Proveedores',
+            children: _buildVendorAliasFields(theme),
+          ),
+        ],
         const SizedBox(height: 16),
         _buildSectionCard(
           theme,
@@ -6603,6 +6637,514 @@ class _ProductFormPageState extends State<ProductFormPage>
           _handleProductTypeChanged(value);
         }
       },
+    );
+  }
+
+  List<ProductVendorAlias> _normalizedVendorAliases() {
+    return _vendorAliases
+        .map((alias) => alias.normalized())
+        .where((alias) => alias.name.trim().isNotEmpty)
+        .toList(growable: false);
+  }
+
+  String? _validateVendorAliases() {
+    final seenAliases = <String>{};
+    for (var aliasIndex = 0; aliasIndex < _vendorAliases.length; aliasIndex++) {
+      final alias = _vendorAliases[aliasIndex].normalized();
+      if (alias.name.isEmpty) {
+        return 'Nombre de proveedor requerido en alias ${aliasIndex + 1}';
+      }
+      if (alias.method.isNotEmpty &&
+          !const {'image', 'pdf', 'xml'}.contains(alias.method)) {
+        return 'Método inválido en ${alias.name}';
+      }
+      final aliasKey =
+          '${alias.name.toLowerCase()}|${alias.supplier.toLowerCase()}|${alias.method.toLowerCase()}';
+      if (!seenAliases.add(aliasKey)) {
+        return 'Alias duplicado: ${alias.name}';
+      }
+      final seenUom = <String>{};
+      var defaultCount = 0;
+      for (final packSize in alias.packSizes) {
+        final unitType = packSize.unitType.trim().toLowerCase();
+        if (unitType.isEmpty) {
+          defaultCount += 1;
+          continue;
+        }
+        if (!seenUom.add(unitType)) {
+          return 'UOM duplicado en ${alias.name}: ${packSize.unitType}';
+        }
+        if (packSize.quantity != null && packSize.quantity! <= 0) {
+          return 'Cantidad UOM debe ser mayor a 0 en ${alias.name}';
+        }
+      }
+      if (defaultCount != 1) {
+        return 'Cada alias debe tener un UOM Default: ${alias.name}';
+      }
+    }
+    return null;
+  }
+
+  void _updateVendorAlias(int index, ProductVendorAlias alias) {
+    setState(() {
+      _vendorAliases[index] = alias.normalized();
+    });
+  }
+
+  void _addVendorAlias() {
+    final supplierName = _selectedSupplier?.name ?? '';
+    setState(() {
+      _vendorAliases = [
+        ..._vendorAliases,
+        ProductVendorAlias(
+          name: '',
+          supplier: supplierName,
+          packSizes: const [ProductPackSize()],
+        ),
+      ];
+    });
+  }
+
+  void _removeVendorAlias(int index) {
+    setState(() {
+      _vendorAliases = [
+        ..._vendorAliases.take(index),
+        ..._vendorAliases.skip(index + 1),
+      ];
+    });
+  }
+
+  void _addPackSize(int aliasIndex) {
+    final alias = _vendorAliases[aliasIndex];
+    _updateVendorAlias(
+      aliasIndex,
+      alias.copyWith(
+        packSizes: [
+          ...alias.packSizes,
+          const ProductPackSize(unitType: '', quantity: null),
+        ],
+      ),
+    );
+  }
+
+  void _updatePackSize(
+    int aliasIndex,
+    int packIndex,
+    ProductPackSize packSize,
+  ) {
+    final alias = _vendorAliases[aliasIndex];
+    final next = [...alias.packSizes];
+    next[packIndex] = packSize;
+    _updateVendorAlias(aliasIndex, alias.copyWith(packSizes: next));
+  }
+
+  void _removePackSize(int aliasIndex, int packIndex) {
+    final alias = _vendorAliases[aliasIndex];
+    final next = [
+      ...alias.packSizes.take(packIndex),
+      ...alias.packSizes.skip(packIndex + 1),
+    ];
+    _updateVendorAlias(aliasIndex, alias.copyWith(packSizes: next));
+  }
+
+  List<Widget> _buildVendorAliasFields(ThemeData theme) {
+    return [
+      if (_vendorAliases.isEmpty)
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest
+                .withValues(alpha: 0.35),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Text(
+            'Sin nombres de proveedor. OCR usará nombre/SKU/código proveedor.',
+            style: theme.textTheme.bodySmall,
+          ),
+        )
+      else
+        ..._vendorAliases.asMap().entries.map((entry) {
+          return Padding(
+            padding: EdgeInsets.only(
+                bottom: entry.key == _vendorAliases.length - 1 ? 0 : 14),
+            child: _buildVendorAliasCard(theme, entry.key, entry.value),
+          );
+        }),
+      const SizedBox(height: 12),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: OutlinedButton.icon(
+          onPressed: _isSaving ? null : _addVendorAlias,
+          icon: const Icon(Icons.add),
+          label: const Text('Agregar nombre proveedor'),
+        ),
+      ),
+    ];
+  }
+
+  Widget _buildVendorAliasCard(
+    ThemeData theme,
+    int aliasIndex,
+    ProductVendorAlias alias,
+  ) {
+    final packSizes = ProductPackSize.ensureDefault(
+      alias.packSizes.map((packSize) => packSize.toJson()).toList(),
+      const [],
+    );
+    final supplierNames = _suppliers.map((supplier) => supplier.name).toSet();
+    if (packSizes.length != alias.packSizes.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && aliasIndex < _vendorAliases.length) {
+          _updateVendorAlias(aliasIndex, alias.copyWith(packSizes: packSizes));
+        }
+      });
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        border: Border.all(color: theme.dividerColor.withValues(alpha: 0.4)),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: TextFormField(
+                  initialValue: alias.name,
+                  decoration: const InputDecoration(
+                    labelText: 'Nombre en factura',
+                    hintText: 'Ej. COCA COLA ORIGINAL 1.5L',
+                  ),
+                  onChanged: (value) => _updateVendorAlias(
+                      aliasIndex, alias.copyWith(name: value)),
+                  validator: (_) {
+                    if (_vendorAliases.isEmpty) return null;
+                    return alias.name.trim().isEmpty ? 'Requerido' : null;
+                  },
+                ),
+              ),
+              IconButton(
+                tooltip: 'Eliminar',
+                onPressed:
+                    _isSaving ? null : () => _removeVendorAlias(aliasIndex),
+                icon: const Icon(Icons.delete_outline),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  initialValue: alias.supplier.isEmpty ? '' : alias.supplier,
+                  decoration: const InputDecoration(labelText: 'Proveedor'),
+                  items: [
+                    const DropdownMenuItem(
+                        value: '', child: Text('Sin proveedor')),
+                    if (alias.supplier.isNotEmpty &&
+                        !supplierNames.contains(alias.supplier))
+                      DropdownMenuItem(
+                        value: alias.supplier,
+                        child: Text(alias.supplier),
+                      ),
+                    ..._suppliers.map(
+                      (supplier) => DropdownMenuItem(
+                        value: supplier.name,
+                        child: Text(supplier.name),
+                      ),
+                    ),
+                  ],
+                  onChanged: (value) => _updateVendorAlias(
+                    aliasIndex,
+                    alias.copyWith(supplier: value ?? ''),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              SizedBox(
+                width: 150,
+                child: DropdownButtonFormField<String>(
+                  initialValue: alias.method.isEmpty ? '' : alias.method,
+                  decoration: const InputDecoration(labelText: 'Método'),
+                  items: const [
+                    DropdownMenuItem(value: '', child: Text('Todos')),
+                    DropdownMenuItem(value: 'image', child: Text('Image')),
+                    DropdownMenuItem(value: 'pdf', child: Text('PDF')),
+                    DropdownMenuItem(value: 'xml', child: Text('XML')),
+                  ],
+                  onChanged: (value) => _updateVendorAlias(
+                    aliasIndex,
+                    alias.copyWith(method: value ?? ''),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          _buildAliasTaxes(theme, aliasIndex, alias),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Text(
+                'UOM / pack sizes',
+                style: theme.textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const Spacer(),
+              TextButton.icon(
+                onPressed: _isSaving ? null : () => _addPackSize(aliasIndex),
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('UOM'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ...packSizes.asMap().entries.map((entry) {
+            return _buildPackSizeRow(
+              theme,
+              aliasIndex,
+              entry.key,
+              entry.value,
+              entry.key == 0,
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAliasTaxes(
+    ThemeData theme,
+    int aliasIndex,
+    ProductVendorAlias alias,
+  ) {
+    final selected =
+        alias.impuestosAdicionales.map((tax) => tax.tipoImp).toSet();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(
+              'Impuestos adicionales',
+              style: theme.textTheme.titleSmall
+                  ?.copyWith(fontWeight: FontWeight.w700),
+            ),
+            const Spacer(),
+            DropdownButton<int>(
+              hint: const Text('Agregar'),
+              items: _dteTaxOptions.entries
+                  .where((entry) => !selected.contains(entry.key))
+                  .map((entry) => DropdownMenuItem(
+                        value: entry.key,
+                        child: Text('${entry.key} ${entry.value}'),
+                      ))
+                  .toList(),
+              onChanged: (value) {
+                if (value == null) return;
+                _updateVendorAlias(
+                  aliasIndex,
+                  alias.copyWith(
+                    impuestosAdicionales: [
+                      ...alias.impuestosAdicionales,
+                      ProductTaxRule(tipoImp: value),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+        if (alias.impuestosAdicionales.isNotEmpty)
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: alias.impuestosAdicionales.asMap().entries.map((entry) {
+              final label = _dteTaxOptions[entry.value.tipoImp] ??
+                  'Imp ${entry.value.tipoImp}';
+              return InputChip(
+                label: Text('${entry.value.tipoImp} $label'),
+                onDeleted: () {
+                  _updateVendorAlias(
+                    aliasIndex,
+                    alias.copyWith(
+                      impuestosAdicionales: [
+                        ...alias.impuestosAdicionales.take(entry.key),
+                        ...alias.impuestosAdicionales.skip(entry.key + 1),
+                      ],
+                    ),
+                  );
+                },
+              );
+            }).toList(),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildPackSizeRow(
+    ThemeData theme,
+    int aliasIndex,
+    int packIndex,
+    ProductPackSize packSize,
+    bool isDefault,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: TextFormField(
+                  key: ValueKey('uom-$aliasIndex-$packIndex'),
+                  initialValue: isDefault ? 'Default' : packSize.unitType,
+                  enabled: !isDefault,
+                  decoration: InputDecoration(
+                    labelText: isDefault ? 'UOM default' : 'UOM proveedor',
+                  ),
+                  onChanged: (value) => _updatePackSize(
+                    aliasIndex,
+                    packIndex,
+                    packSize.copyWith(unitType: value),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              SizedBox(
+                width: 140,
+                child: TextFormField(
+                  key: ValueKey('qty-$aliasIndex-$packIndex'),
+                  initialValue: packSize.quantity?.toString() ?? '',
+                  decoration: const InputDecoration(labelText: 'Cantidad'),
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+                  ],
+                  onChanged: (value) {
+                    final parsed = double.tryParse(value.replaceAll(',', '.'));
+                    _updatePackSize(
+                      aliasIndex,
+                      packIndex,
+                      packSize.copyWith(
+                        quantity: parsed != null && parsed > 0 ? parsed : null,
+                        clearQuantity: value.trim().isEmpty ||
+                            parsed == null ||
+                            parsed <= 0,
+                      ),
+                    );
+                  },
+                ),
+              ),
+              IconButton(
+                tooltip: 'Costos',
+                onPressed: _isSaving
+                    ? null
+                    : () => _showOtherCostDialog(aliasIndex, packIndex),
+                icon: const Icon(Icons.percent_outlined),
+              ),
+              IconButton(
+                tooltip: 'Eliminar UOM',
+                onPressed: _isSaving || isDefault
+                    ? null
+                    : () => _removePackSize(aliasIndex, packIndex),
+                icon: const Icon(Icons.remove_circle_outline),
+              ),
+            ],
+          ),
+          if (packSize.otrosCostos.isNotEmpty)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Wrap(
+                spacing: 8,
+                children: packSize.otrosCostos.asMap().entries.map((entry) {
+                  return InputChip(
+                    label: Text(
+                      '${entry.value.name} ${(entry.value.rate * 100).toStringAsFixed(2)}%',
+                    ),
+                    onDeleted: () {
+                      _updatePackSize(
+                        aliasIndex,
+                        packIndex,
+                        packSize.copyWith(
+                          otrosCostos: [
+                            ...packSize.otrosCostos.take(entry.key),
+                            ...packSize.otrosCostos.skip(entry.key + 1),
+                          ],
+                        ),
+                      );
+                    },
+                  );
+                }).toList(),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showOtherCostDialog(int aliasIndex, int packIndex) async {
+    final nameController = TextEditingController();
+    final rateController = TextEditingController();
+    final result = await showDialog<ProductOtherCost>(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          title: const Text('Otro costo'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameController,
+                decoration: const InputDecoration(labelText: 'Nombre'),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: rateController,
+                decoration: const InputDecoration(labelText: 'Tasa %'),
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final name = nameController.text.trim();
+                final rate = double.tryParse(
+                      rateController.text.trim().replaceAll(',', '.'),
+                    ) ??
+                    0;
+                if (name.isEmpty) return;
+                Navigator.of(context).pop(
+                  ProductOtherCost(name: name, rate: rate / 100),
+                );
+              },
+              child: const Text('Agregar'),
+            ),
+          ],
+        );
+      },
+    );
+    nameController.dispose();
+    rateController.dispose();
+    if (result == null || aliasIndex >= _vendorAliases.length) return;
+    final alias = _vendorAliases[aliasIndex];
+    if (packIndex >= alias.packSizes.length) return;
+    final packSize = alias.packSizes[packIndex];
+    _updatePackSize(
+      aliasIndex,
+      packIndex,
+      packSize.copyWith(otrosCostos: [...packSize.otrosCostos, result]),
     );
   }
 

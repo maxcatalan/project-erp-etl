@@ -3,18 +3,27 @@
 import urllib.request
 import urllib.parse
 import json
+import os
+from pathlib import Path
 
-# Read key from .env
-env = {}
-with open('/Users/Claudio/Dev/bikeshop-erp/.env') as f:
-    for line in f:
-        line = line.strip()
-        if '=' in line and not line.startswith('#'):
-            k, v = line.split('=', 1)
-            env[k.strip()] = v.strip()
+def read_dotenv(dotenv_path: Path):
+    env = {}
+    if not dotenv_path.exists():
+        return env
+    with dotenv_path.open() as f:
+        for line in f:
+            line = line.strip()
+            if '=' in line and not line.startswith('#'):
+                k, v = line.split('=', 1)
+                env[k.strip()] = v.strip().strip('"').strip("'")
+    return env
 
-KEY = env['SUPABASE_SERVICE_ROLE_KEY']
-BASE = 'https://xzdvtzdqjeyqxnkqprtf.supabase.co'
+env = read_dotenv(Path(__file__).resolve().parents[1] / '.env')
+KEY = os.getenv('SUPABASE_SERVICE_ROLE_KEY', env.get('SUPABASE_SERVICE_ROLE_KEY', '')).strip()
+BASE = os.getenv('SUPABASE_URL', env.get('SUPABASE_URL', '')).strip()
+
+if not KEY or not BASE:
+    raise RuntimeError('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY')
 
 def rest_get(path):
     req = urllib.request.Request(

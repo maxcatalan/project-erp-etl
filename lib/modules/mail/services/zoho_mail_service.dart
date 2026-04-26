@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../../shared/config/public_store_config.dart';
 import '../models/zoho_email.dart';
 import '../models/zoho_folder.dart';
 import 'zoho_auth_service.dart';
@@ -170,7 +171,7 @@ class ZohoMailService with ChangeNotifier {
       final url = '$_accountUrl/messages';
 
       final body = {
-        'fromAddress': 'contacto@vinabike.cl',
+        'fromAddress': PublicStoreConfig.contactEmail,
         'toAddress': to,
         'subject': subject,
         'content': content,

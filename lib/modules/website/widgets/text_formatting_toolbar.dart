@@ -1090,7 +1090,7 @@ class _FontWeightSelector extends StatelessWidget {
     required this.onWeightChanged,
   });
 
-  static const Map<FontWeight, String> weights = {
+  static final Map<FontWeight, String> weights = {
     FontWeight.w100: 'Thin',
     FontWeight.w200: 'ExtraLight',
     FontWeight.w300: 'Light',

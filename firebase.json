@@ -6,19 +6,19 @@
     "platforms": {
       "dart": {
         "lib/firebase_options.dart": {
-          "projectId": "project-vinabike",
+          "projectId": "YOUR_FIREBASE_PROJECT_ID",
           "configurations": {
-            "android": "1:452996097799:android:acfa1afc2da1411e7e47a2",
-            "ios": "1:452996097799:ios:9f19dd71884b7dde7e47a2",
-            "web": "1:452996097799:web:6af010266020d8ee7e47a2",
-            "windows": "1:452996097799:web:859d3944359a5fd27e47a2"
+            "android": "1:690588674796:android:65c9d0ea3773d32f9a13c9",
+            "ios": "1:690588674796:ios:950eb9afef9fcbf89a13c9",
+            "web": "1:690588674796:web:7e8655d4ab7a1eca9a13c9",
+            "windows": "1:690588674796:web:7e8655d4ab7a1eca9a13c9"
           }
         }
       },
       "android": {
         "default": {
-          "projectId": "project-vinabike",
-          "appId": "1:452996097799:android:acfa1afc2da1411e7e47a2",
+          "projectId": "YOUR_FIREBASE_PROJECT_ID",
+          "appId": "1:690588674796:android:65c9d0ea3773d32f9a13c9",
           "fileOutput": "android/app/google-services.json"
         }
       }

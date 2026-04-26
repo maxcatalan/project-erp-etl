@@ -151,6 +151,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 _buildModuleCard(
                   context,
+                  'DTE + OCR Inteligente',
+                  'Módulo completo con setup, lectura, matching y lineage',
+                  Icons.document_scanner_outlined,
+                  const Color(0xFF00695C),
+                  () => context.go('/document-intelligence'),
+                ),
+                _buildModuleCard(
+                  context,
                   'POS',
                   'Punto de venta rápido',
                   Icons.store,

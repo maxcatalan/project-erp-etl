@@ -1,21 +1,29 @@
 """
 Full analysis: Compare brand AND supplier between Zoho and Flutter
 """
+import os
 import time
 import json
 import requests
 from supabase import create_client, Client
 
-ZOHO_CLIENT_ID = "1000.HEUWHSDCUE4GAN7CL3P045ICRU5V5B"
-ZOHO_CLIENT_SECRET = "ffd0bc79a8e2456cef492010e34c3653a55d82be43"
-ZOHO_REFRESH_TOKEN = "1000.1018c69651f1ca381b062c385a218e1d.72eb1094dbf04d5f018adee06494e3d1"
-ZOHO_ORG_ID = "788658742"
+def require_env(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise RuntimeError(f"Missing required environment variable: {name}")
+    return value
+
+
+ZOHO_CLIENT_ID = require_env("ZOHO_CLIENT_ID")
+ZOHO_CLIENT_SECRET = require_env("ZOHO_CLIENT_SECRET")
+ZOHO_REFRESH_TOKEN = require_env("ZOHO_REFRESH_TOKEN")
+ZOHO_ORG_ID = require_env("ZOHO_ORG_ID")
 ZOHO_API_DOMAIN = "https://www.zohoapis.com"
 ZOHO_OAUTH_DOMAIN = "https://accounts.zoho.com"
 
-SUPABASE_URL = "https://xzdvtzdqjeyqxnkqprtf.supabase.co"
-SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh6ZHZ0emRxamV5cXhua3FwcnRmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjAwNjQyMzUsImV4cCI6MjA3NTY0MDIzNX0.q5OswWMx6C00dbSHlFSOKlv6BA6GKx36VtVSy8ohxAM"
-TENANT_ID = "5443b130-cc28-45af-a420-cd500b288890"
+SUPABASE_URL = require_env("SUPABASE_URL")
+SUPABASE_KEY = require_env("SUPABASE_SERVICE_ROLE_KEY")
+TENANT_ID = require_env("TENANT_ID")
 
 def get_zoho_token():
     token_url = f"{ZOHO_OAUTH_DOMAIN}/oauth/v2/token"

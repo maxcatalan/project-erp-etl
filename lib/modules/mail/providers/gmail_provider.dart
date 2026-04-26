@@ -242,7 +242,8 @@ class GmailProvider extends EmailProvider {
       // The Pub/Sub topic must be created in Google Cloud Console first
       // Format: projects/{project-id}/topics/{topic-name}
       // You need to grant gmail-api-push@system.gserviceaccount.com publish rights
-      const topicName = 'projects/vinabikeapp/topics/gmail-push-notifications';
+      const gcpProject = String.fromEnvironment('GCP_PROJECT_ID', defaultValue: 'YOUR_GCP_PROJECT_ID');
+      const topicName = 'projects/$gcpProject/topics/gmail-push-notifications';
 
       final response = await _proxyRequest(
         method: 'POST',

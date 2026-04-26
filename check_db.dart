@@ -4,9 +4,13 @@ import 'dart:convert';
 void main() async {
   final lines = File('.env').readAsLinesSync();
   String? key;
+  String? supabaseUrl;
   for (final line in lines) {
     if (line.startsWith('SUPABASE_SERVICE_ROLE_KEY=')) {
       key = line.split('=')[1].trim();
+    }
+    if (line.startsWith('SUPABASE_URL=')) {
+      supabaseUrl = line.split('=')[1].trim();
     }
   }
 
@@ -15,14 +19,16 @@ void main() async {
     return;
   }
 
+  supabaseUrl ??= 'https://lxdizhynpuudgotrghqo.supabase.co';
+
   // Use the local project's supabase connection config if we can't find an http client,
   // but let's just use dart:io HttpClient which is built-in.
 
   final client = HttpClient();
   final url1 = Uri.parse(
-      'https://xzdvtzdqjeyqxnkqprtf.supabase.co/rest/v1/job_subjects?select=id,name&limit=1');
+      '$supabaseUrl/rest/v1/job_subjects?select=id,name&limit=1');
   final url2 = Uri.parse(
-      'https://xzdvtzdqjeyqxnkqprtf.supabase.co/rest/v1/mechanic_jobs?select=id,job_type,warranty_outcome,quotation_status&limit=1');
+      '$supabaseUrl/rest/v1/mechanic_jobs?select=id,job_type,warranty_outcome,quotation_status&limit=1');
 
   print('\n--- Verifying Job Subjects ---');
   final req1 = await client.getUrl(url1);

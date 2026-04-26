@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../../shared/config/supabase_config.dart';
 import '../../../shared/widgets/main_layout.dart';
 import '../../../shared/widgets/branded_loading.dart';
 import '../../../shared/services/tenant_service.dart';
@@ -533,13 +534,14 @@ class _WebsiteManagementPageState extends State<WebsiteManagementPage> {
     if (!context.mounted) return;
 
     // Build the feed URL
-    const supabaseUrl = 'https://xzdvtzdqjeyqxnkqprtf.supabase.co/functions/v1';
     String feedUrl;
 
     if (customDomain != null && customDomain.isNotEmpty) {
-      feedUrl = '$supabaseUrl/google-merchant-feed?domain=$customDomain';
+      feedUrl =
+          '${SupabaseConfig.functionUrl('google-merchant-feed')}?domain=$customDomain';
     } else if (subdomain != null && subdomain.isNotEmpty) {
-      feedUrl = '$supabaseUrl/google-merchant-feed?tenant=$subdomain';
+      feedUrl =
+          '${SupabaseConfig.functionUrl('google-merchant-feed')}?tenant=$subdomain';
     } else {
       feedUrl = 'Error: No se pudo determinar el tenant';
     }

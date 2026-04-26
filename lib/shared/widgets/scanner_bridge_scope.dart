@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'package:provider/provider.dart';
+import '../config/public_store_config.dart';
 import '../services/barcode_scanner_service.dart';
 import '../services/remote_scanner_service.dart';
 
@@ -56,10 +57,7 @@ class _ScannerBridgeScopeState extends State<ScannerBridgeScope> {
   bool _isPublicStoreHost() {
     if (!kIsWeb) return false;
     final host = Uri.base.host.toLowerCase();
-    return host == 'vinabike-store.web.app' ||
-        host == 'vinabike-store.firebaseapp.com' ||
-        host == 'vinabike.cl' ||
-        host == 'www.vinabike.cl';
+    return PublicStoreConfig.isPublicStoreHost(host);
   }
 
   @override

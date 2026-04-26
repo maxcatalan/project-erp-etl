@@ -1,3 +1,4 @@
+import os
 #!/usr/bin/env python3
 """
 Match 183 Odoo-only products by name and update Zoho with Odoo SKUs
@@ -15,10 +16,10 @@ ZOHO_CLIENT_SECRET = "6e6c290e749847c5a98bde74ea906f392a4f35bc55"
 ZOHO_REGION = "com"
 
 # Odoo credentials
-ODOO_URL = "https://vinabike.odoo.com"
-ODOO_DB = "vinabike"
-ODOO_USERNAME = "vinabikechile@gmail.com"
-ODOO_API_KEY = "821be81bf75abeaf8508279b62e87f0fbab57b55"
+ODOO_URL = os.environ.get("ODOO_URL", "")
+ODOO_DB = os.environ.get("ODOO_DB", "")
+ODOO_USERNAME = os.environ.get("ODOO_USERNAME", "")
+ODOO_API_KEY = os.environ.get("ODOO_API_KEY", "")
 
 def similarity_score(str1, str2):
     """Calculate similarity between two strings (0-1)"""

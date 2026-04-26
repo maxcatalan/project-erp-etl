@@ -9,6 +9,53 @@ String? getInitialBrowserUrl() {
   return web.window.location.href;
 }
 
+/// Normalize ERP URLs to the hash form expected by the app router.
+///
+/// The app intentionally does not call usePathUrlStrategy(), so web routes
+/// should look like /#/dashboard. If a previous build or nested router leaves
+/// the browser at /some-route#/other-route, browser Back can replay stale path
+/// entries and constantly miss the route the user expects.
+void canonicalizeErpHashUrl() {
+  try {
+    final href = web.window.location.href;
+    final uri = Uri.parse(href);
+    final path = uri.path.isEmpty ? '/' : uri.path;
+    final fragment = uri.fragment;
+
+    final routeFromFragment = fragment.startsWith('/') ? fragment : null;
+    final isErpPath = _isErpRoutePath(path);
+    final routeFromPath =
+        isErpPath ? '$path${uri.hasQuery ? '?${uri.query}' : ''}' : null;
+    final route = routeFromFragment ?? routeFromPath;
+    if (route == null || route.isEmpty) return;
+
+    final alreadyCanonical = path == '/' && routeFromFragment != null;
+    if (alreadyCanonical) return;
+
+    final newUrl = '${uri.origin}/#$route';
+    web.window.history.replaceState(null, '', newUrl);
+  } catch (_) {
+    // Ignore URL normalization errors.
+  }
+}
+
+bool _isErpRoutePath(String path) {
+  return path.startsWith('/mail') ||
+      path.startsWith('/dashboard') ||
+      path.startsWith('/accounting') ||
+      path.startsWith('/inventory') ||
+      path.startsWith('/sales') ||
+      path.startsWith('/purchases') ||
+      path.startsWith('/document-intelligence') ||
+      path.startsWith('/taller') ||
+      path.startsWith('/clientes') ||
+      path.startsWith('/hr') ||
+      path.startsWith('/pos') ||
+      path.startsWith('/settings') ||
+      path.startsWith('/website') ||
+      path.startsWith('/chat');
+}
+
 /// Hide the HTML loading screen after Flutter has loaded
 void hideHtmlLoadingScreen() {
   final loadingScreen = web.document.getElementById('app-shell');

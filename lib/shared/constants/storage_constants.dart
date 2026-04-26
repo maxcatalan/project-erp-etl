@@ -5,7 +5,10 @@ class StorageConfig {
   /// Default Supabase Storage bucket where media assets are uploaded.
   ///
   /// Update this value to match the bucket you create in the Supabase dashboard.
-  static const String defaultBucket = 'vinabike-assets';
+  static const String defaultBucket = String.fromEnvironment(
+    'STORAGE_BUCKET',
+    defaultValue: 'app-assets',
+  );
 }
 
 class StorageFolders {

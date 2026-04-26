@@ -7,6 +7,7 @@ import '../../modules/website/models/website_block_type.dart';
 import '../../modules/website/models/website_block_registry.dart';
 import '../../modules/website/services/website_service.dart';
 import '../../modules/website/widgets/website_block_renderer.dart';
+import '../../shared/config/public_store_config.dart';
 import '../../shared/models/product.dart';
 // import '../../shared/widgets/branded_loading.dart'; // Unused
 import '../providers/cart_provider.dart';
@@ -200,9 +201,13 @@ class _EditableWebsiteState extends State<EditableWebsite> {
     required Color primaryColor,
     required Color accentColor,
   }) {
-    final storeName = websiteService.getSetting('store_name', 'VINABIKE');
+    final storeName =
+        websiteService.getSetting('store_name', PublicStoreConfig.storeName);
     final contactPhone = websiteService.getSetting('contact_phone', '+56 9 XXXX XXXX');
-    final contactEmail = websiteService.getSetting('contact_email', 'contacto@vinabike.cl');
+    final contactEmail = websiteService.getSetting(
+      'contact_email',
+      PublicStoreConfig.contactEmail,
+    );
     final cart = context.watch<CartProvider>();
     
     final header = Container(
@@ -575,9 +580,13 @@ class _EditableWebsiteState extends State<EditableWebsite> {
     required Color primaryColor,
     required Color accentColor,
   }) {
-    final storeName = websiteService.getSetting('store_name', 'VINABIKE');
+    final storeName =
+        websiteService.getSetting('store_name', PublicStoreConfig.storeName);
     final storeDescription = websiteService.getSetting('store_description', 'Todo lo que necesitas para tu bicicleta');
-    final contactEmail = websiteService.getSetting('contact_email', 'contacto@vinabike.cl');
+    final contactEmail = websiteService.getSetting(
+      'contact_email',
+      PublicStoreConfig.contactEmail,
+    );
     final contactPhone = websiteService.getSetting('contact_phone', '+56 9 XXXX XXXX');
     final contactAddress = websiteService.getSetting('contact_address', 'Viña del Mar, Chile');
     

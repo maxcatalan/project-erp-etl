@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/tenant.dart';
+import '../config/public_store_config.dart';
 import './tenant_detection_service.dart';
 
 /// Service to handle tenant creation during signup
@@ -82,7 +83,9 @@ class TenantSignupService {
       debugPrint('🎉 TenantSignupService: Tenant setup complete!');
       debugPrint('   Shop Name: ${tenant.shopName}');
       debugPrint('   Subdomain: ${tenant.subdomain}');
-      debugPrint('   Store URL: https://${tenant.subdomain}.bikeshop-erp.app');
+      debugPrint(
+        '   Store URL: ${PublicStoreConfig.subdomainUrl(tenant.subdomain ?? "")}',
+      );
 
       return tenant;
     } catch (e) {

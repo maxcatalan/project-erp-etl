@@ -1,10 +1,11 @@
 #!/bin/bash
 
-# Path to the macOS app
-APP_PATH="$(pwd)/build/macos/Build/Products/Release/vinabike_erp.app"
+# Path to the macOS app (name matches pubspec.yaml `name` field)
+APP_NAME=$(grep '^name:' pubspec.yaml | awk '{print $2}')
+APP_PATH="$(pwd)/build/macos/Build/Products/Release/${APP_NAME}.app"
 
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "🚀 VinaBike ERP - macOS App"
+echo "🚀 ERP - macOS App"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo ""
 echo "📍 App Location:"

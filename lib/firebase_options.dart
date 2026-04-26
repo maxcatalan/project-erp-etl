@@ -5,16 +5,17 @@ import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kIsWeb, TargetPlatform;
 
 /// Default [FirebaseOptions] for use with your Firebase apps.
-///
-/// Example:
-/// ```dart
-/// import 'firebase_options.dart';
-/// // ...
-/// await Firebase.initializeApp(
-///   options: DefaultFirebaseOptions.currentPlatform,
-/// );
-/// ```
 class DefaultFirebaseOptions {
+  static const bool enabled = bool.fromEnvironment(
+    'ENABLE_FIREBASE',
+    defaultValue: false,
+  );
+
+  static bool get isConfigured {
+    if (!enabled) return false;
+    return web.apiKey.isNotEmpty && web.projectId.isNotEmpty;
+  }
+
   static FirebaseOptions get currentPlatform {
     if (kIsWeb) {
       return web;
@@ -44,40 +45,64 @@ class DefaultFirebaseOptions {
   }
 
   static const FirebaseOptions web = FirebaseOptions(
-    apiKey: 'AIzaSyCu00oqAuIPBLlBBHziNCKMMrgPy7u6wQ4',
-    appId: '1:452996097799:web:6af010266020d8ee7e47a2',
-    messagingSenderId: '452996097799',
-    projectId: 'project-vinabike',
-    authDomain: 'project-vinabike.firebaseapp.com',
-    storageBucket: 'project-vinabike.firebasestorage.app',
+    apiKey: String.fromEnvironment('FIREBASE_WEB_API_KEY',
+        defaultValue: 'AIzaSyCIZzxTxqDIEJpw-DEOI_US1nIfC9CN9JU'),
+    appId: String.fromEnvironment('FIREBASE_WEB_APP_ID',
+        defaultValue: '1:690588674796:web:7e8655d4ab7a1eca9a13c9'),
+    messagingSenderId: String.fromEnvironment('FIREBASE_MESSAGING_SENDER_ID',
+        defaultValue: '690588674796'),
+    projectId: String.fromEnvironment('FIREBASE_PROJECT_ID',
+        defaultValue: 'proyectoerpetl'),
+    authDomain: String.fromEnvironment('FIREBASE_AUTH_DOMAIN',
+        defaultValue: 'proyectoerpetl.firebaseapp.com'),
+    storageBucket: String.fromEnvironment('FIREBASE_STORAGE_BUCKET',
+        defaultValue: 'proyectoerpetl.firebasestorage.app'),
+    measurementId: String.fromEnvironment('FIREBASE_MEASUREMENT_ID',
+        defaultValue: 'G-TK8B8M204E'),
   );
 
   static const FirebaseOptions ios = FirebaseOptions(
-    apiKey: 'AIzaSyD5q_tMOACwvvLt6d0UEISpEwaTBh-0zKE',
-    appId: '1:452996097799:ios:9f19dd71884b7dde7e47a2',
-    messagingSenderId: '452996097799',
-    projectId: 'project-vinabike',
-    storageBucket: 'project-vinabike.firebasestorage.app',
-    androidClientId: '452996097799-fqend7u92h8j41c10lbkirm2kshvph1c.apps.googleusercontent.com',
-    iosClientId: '452996097799-s6mfnp814p0goo4eltbu1sco0hf5n87e.apps.googleusercontent.com',
-    iosBundleId: 'com.vinabike.erp',
+    apiKey: String.fromEnvironment('FIREBASE_IOS_API_KEY',
+        defaultValue: 'AIzaSyBcX02qKPMDIPr7HlBI2W8JmQcP7n0Fo9Y'),
+    appId: String.fromEnvironment('FIREBASE_IOS_APP_ID',
+        defaultValue: '1:690588674796:ios:950eb9afef9fcbf89a13c9'),
+    messagingSenderId: String.fromEnvironment('FIREBASE_MESSAGING_SENDER_ID',
+        defaultValue: '690588674796'),
+    projectId: String.fromEnvironment('FIREBASE_PROJECT_ID',
+        defaultValue: 'proyectoerpetl'),
+    storageBucket: String.fromEnvironment('FIREBASE_STORAGE_BUCKET',
+        defaultValue: 'proyectoerpetl.firebasestorage.app'),
+    iosBundleId: String.fromEnvironment('FIREBASE_IOS_BUNDLE_ID',
+        defaultValue: 'com.proyectoerpetl.erp'),
+    iosClientId: String.fromEnvironment('FIREBASE_IOS_CLIENT_ID',
+        defaultValue: '690588674796-2g968j4vaismrnb0krplqu86oku0m10q.apps.googleusercontent.com'),
   );
 
   static const FirebaseOptions android = FirebaseOptions(
-    apiKey: 'AIzaSyCDUNqLY7jx7p8bsq5iJYNuAlelK6wJBnQ',
-    appId: '1:452996097799:android:acfa1afc2da1411e7e47a2',
-    messagingSenderId: '452996097799',
-    projectId: 'project-vinabike',
-    storageBucket: 'project-vinabike.firebasestorage.app',
+    apiKey: String.fromEnvironment('FIREBASE_ANDROID_API_KEY',
+        defaultValue: 'AIzaSyCehjb-XzCScHC92ZBbyNWeYzI5A2p-IF4'),
+    appId: String.fromEnvironment('FIREBASE_ANDROID_APP_ID',
+        defaultValue: '1:690588674796:android:65c9d0ea3773d32f9a13c9'),
+    messagingSenderId: String.fromEnvironment('FIREBASE_MESSAGING_SENDER_ID',
+        defaultValue: '690588674796'),
+    projectId: String.fromEnvironment('FIREBASE_PROJECT_ID',
+        defaultValue: 'proyectoerpetl'),
+    storageBucket: String.fromEnvironment('FIREBASE_STORAGE_BUCKET',
+        defaultValue: 'proyectoerpetl.firebasestorage.app'),
   );
 
   static const FirebaseOptions windows = FirebaseOptions(
-    apiKey: 'AIzaSyCu00oqAuIPBLlBBHziNCKMMrgPy7u6wQ4',
-    appId: '1:452996097799:web:859d3944359a5fd27e47a2',
-    messagingSenderId: '452996097799',
-    projectId: 'project-vinabike',
-    authDomain: 'project-vinabike.firebaseapp.com',
-    storageBucket: 'project-vinabike.firebasestorage.app',
+    apiKey: String.fromEnvironment('FIREBASE_WINDOWS_API_KEY',
+        defaultValue: 'AIzaSyCIZzxTxqDIEJpw-DEOI_US1nIfC9CN9JU'),
+    appId: String.fromEnvironment('FIREBASE_WINDOWS_APP_ID',
+        defaultValue: '1:690588674796:web:7e8655d4ab7a1eca9a13c9'),
+    messagingSenderId: String.fromEnvironment('FIREBASE_MESSAGING_SENDER_ID',
+        defaultValue: '690588674796'),
+    projectId: String.fromEnvironment('FIREBASE_PROJECT_ID',
+        defaultValue: 'proyectoerpetl'),
+    authDomain: String.fromEnvironment('FIREBASE_AUTH_DOMAIN',
+        defaultValue: 'proyectoerpetl.firebaseapp.com'),
+    storageBucket: String.fromEnvironment('FIREBASE_STORAGE_BUCKET',
+        defaultValue: 'proyectoerpetl.firebasestorage.app'),
   );
-
 }

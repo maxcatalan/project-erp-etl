@@ -6,6 +6,11 @@ String? getInitialBrowserUrl() {
   return null;
 }
 
+/// Stub - browser URL normalization is web-only.
+void canonicalizeErpHashUrl() {
+  // No-op on non-web platforms
+}
+
 /// Stub - no loading screen on non-web platforms
 void hideHtmlLoadingScreen() {
   // No-op on non-web platforms

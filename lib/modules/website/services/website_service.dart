@@ -375,9 +375,11 @@ class WebsiteService extends ChangeNotifier {
   // UNIFIED PUBLIC STORE DATA LOADER (PERFORMANCE OPTIMIZED)
   // ============================================================================
 
-  // Cloudflare edge cache URL - caches Supabase responses at edge nodes
-  static const String _edgeCacheUrl =
-      'https://vinabike-edge-cache.vinabike.workers.dev';
+  // Cloudflare edge cache URL - set via PUBLIC_STORE_PREFETCH_EDGE_URL dart-define
+  static const String _edgeCacheUrl = String.fromEnvironment(
+    'PUBLIC_STORE_PREFETCH_EDGE_URL',
+    defaultValue: '',
+  );
 
   // Local cache refresh TTL for public store bootstrap.
   // If we have recent cached settings+blocks, skip the immediate network refresh.

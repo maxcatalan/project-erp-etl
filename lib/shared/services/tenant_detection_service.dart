@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../config/public_store_config.dart';
 import '../models/tenant.dart';
 
 /// Service for detecting tenant from URL and managing tenant operations
@@ -15,45 +16,14 @@ class TenantDetectionService {
   /// Main domain patterns for subdomain extraction
   /// Works with ANY hosting provider (Firebase, Vercel, Netlify, custom domains, etc.)
   /// Add your production domain here when deploying
-  static const List<String> mainDomains = [
-    // Production domain (add your domain here)
-    'bikeshop-erp.app',
-
-    // Vercel preview/production domains
-    'bikeshop-erp.vercel.app',
-
-    // Firebase Hosting domains
-    'project-vinabike.web.app',
-    'project-vinabike.firebaseapp.com',
-    'vinabike-store.web.app',
-    'vinabike-store.firebaseapp.com',
-
-    // Netlify domains (if using Netlify)
-    'bikeshop-erp.netlify.app',
-
-    // Development
-    'localhost',
-    '127.0.0.1',
-  ];
-
-  /// PERFORMANCE OPTIMIZATION: Hardcoded tenant IDs for known production domains
-  /// This skips the DB query entirely for domains we control, saving ~674ms
-  /// Add your production domains here when deploying to new tenants
-  static const Map<String, String> _knownDomainTenants = {
-    'vinabike.cl': '5443b130-cc28-45af-a420-cd500b288890',
-    'www.vinabike.cl': '5443b130-cc28-45af-a420-cd500b288890',
-    'vinabike-store.web.app': '5443b130-cc28-45af-a420-cd500b288890',
-    'vinabike-store.firebaseapp.com': '5443b130-cc28-45af-a420-cd500b288890',
-    // Local debugging (User's Phone)
-    '192.168.12.169': '5443b130-cc28-45af-a420-cd500b288890',
-  };
+  static List<String> get mainDomains => PublicStoreConfig.mainDomains;
 
   /// Extract subdomain from current URL
   ///
   /// Examples:
-  ///   vinabike.bikeshop-erp.app → "vinabike"
-  ///   joesbikes.bikeshop-erp.app → "joesbikes"
-  ///   bikeshop-erp.app → null (main domain, no subdomain)
+  ///   store.store.example.com → "store"
+  ///   myshop.store.example.com → "myshop"
+  ///   store.example.com → null (main domain, no subdomain)
   ///   localhost:8080 → null (development, no subdomain)
   String? extractSubdomain(String host) {
     if (!kIsWeb) return null;
@@ -263,23 +233,28 @@ class TenantDetectionService {
         }
       }
 
-      // For public store mobile app, default to Viñabike tenant
-      // This allows the store to work without authentication
-      const defaultTenantId =
-          '5443b130-cc28-45af-a420-cd500b288890'; // Viñabike
-      debugPrint('📱 [TenantDetection] Using default mobile tenant (Viñabike)');
+      if (PublicStoreConfig.defaultTenantId.isNotEmpty) {
+        debugPrint(
+            '📱 [TenantDetection] Using configured default mobile tenant');
+        if (_perfLogsEnabled) {
+          debugPrint(
+              '⏱️ [TenantDetectionPerf] Total: ${swTotal.elapsedMilliseconds}ms (default_mobile)');
+        }
+        return Tenant(
+          id: PublicStoreConfig.defaultTenantId,
+          shopName: PublicStoreConfig.storeName,
+          subdomain: PublicStoreConfig.defaultSubdomain,
+          isActive: true,
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+        );
+      }
+
       if (_perfLogsEnabled) {
         debugPrint(
-        '⏱️ [TenantDetectionPerf] Total: ${swTotal.elapsedMilliseconds}ms (default_mobile)');
+            '⏱️ [TenantDetectionPerf] Total: ${swTotal.elapsedMilliseconds}ms (mobile_not_found)');
       }
-      return Tenant(
-        id: defaultTenantId,
-        shopName: 'Vinabike',
-        subdomain: 'vinabike',
-        isActive: true,
-        createdAt: DateTime.now(),
-        updatedAt: DateTime.now(),
-      );
+      return null;
     }
 
     final host = Uri.base.host;
@@ -297,59 +272,9 @@ class TenantDetectionService {
       }
     }
 
-    // PERFORMANCE OPTIMIZATION: Check hardcoded known domains FIRST
-    // This skips the DB query entirely for production domains, saving ~674ms
-    final knownTenantId = _knownDomainTenants[normalizedHost];
-    if (knownTenantId != null) {
-      debugPrint(
-          '⚡ [TenantDetection] Using hardcoded tenant for $normalizedHost');
-      if (_perfLogsEnabled) {
-        debugPrint(
-            '⏱️ [TenantDetectionPerf] Total: ${swTotal.elapsedMilliseconds}ms (hardcoded_domain)');
-      }
-      // Return a minimal Tenant object with just the ID - that's all we need
-      return Tenant(
-        id: knownTenantId,
-        shopName: 'Vinabike', // Default, actual name loaded from settings
-        subdomain: 'vinabike',
-        isActive: true,
-        createdAt: DateTime.now(),
-        updatedAt: DateTime.now(),
-      );
-    }
-
-    // WILDCARD OPTIMIZATION: Check for Firebase Preview Channels
-    // matches: vinabike-store--mobile-test-i0dyo35h.web.app
-    if (normalizedHost.startsWith('vinabike-store--') &&
-        normalizedHost.endsWith('.web.app')) {
-      debugPrint(
-          '⚡ [TenantDetection] Using hardcoded tenant for PREVIEW CHANNEL');
-      if (_perfLogsEnabled) {
-        debugPrint(
-            '⏱️ [TenantDetectionPerf] Total: ${swTotal.elapsedMilliseconds}ms (firebase_preview_channel)');
-      }
-      return Tenant(
-        id: '5443b130-cc28-45af-a420-cd500b288890',
-        shopName: 'Vinabike',
-        subdomain: 'vinabike',
-        isActive: true,
-        createdAt: DateTime.now(),
-        updatedAt: DateTime.now(),
-      );
-    }
-
     // OPTIMIZED: Single query that checks BOTH subdomain AND custom_domain
     // This reduces 2 DB calls to 1 for most cases
-    String? subdomain;
-
-    // Special handling for Firebase Hosting site-specific domains AND Preview Channels
-    // matches: vinabike-store.web.app, project-vinabike--mobile-test.web.app, etc.
-    if (host.contains('vinabike') &&
-        (host.endsWith('.web.app') || host.endsWith('.firebaseapp.com'))) {
-      subdomain = 'vinabike';
-    } else {
-      subdomain = extractSubdomain(hostWithoutWww);
-    }
+    final subdomain = extractSubdomain(hostWithoutWww);
 
     // Single optimized query: check subdomain OR custom_domain in one call
     final tenant =
@@ -368,9 +293,7 @@ class TenantDetectionService {
 
     // FALLBACK: On localhost/ERP domain, use authenticated user's tenant
     final isLocalOrErpDomain = hostWithoutWww.contains('localhost') ||
-        hostWithoutWww.contains('127.0.0.1') ||
-        hostWithoutWww == 'project-vinabike.web.app' ||
-        hostWithoutWww == 'project-vinabike.firebaseapp.com';
+        hostWithoutWww.contains('127.0.0.1');
 
     if (isLocalOrErpDomain) {
       final user = _supabase.auth.currentUser;
@@ -386,18 +309,19 @@ class TenantDetectionService {
       }
 
       // Public store local dev fallback: if you're on localhost and not signed in,
-      // default to Viñabike so the store can boot deterministically.
+      // use the configured default tenant so the store can boot deterministically.
       if (!kReleaseMode &&
           (hostWithoutWww.contains('localhost') ||
-              hostWithoutWww.contains('127.0.0.1'))) {
+              hostWithoutWww.contains('127.0.0.1')) &&
+          PublicStoreConfig.defaultTenantId.isNotEmpty) {
         if (_perfLogsEnabled) {
           debugPrint(
               '⏱️ [TenantDetectionPerf] Total: ${swTotal.elapsedMilliseconds}ms (localhost_default_store)');
         }
         return Tenant(
-          id: '5443b130-cc28-45af-a420-cd500b288890',
-          shopName: 'Vinabike',
-          subdomain: 'vinabike',
+          id: PublicStoreConfig.defaultTenantId,
+          shopName: PublicStoreConfig.storeName,
+          subdomain: PublicStoreConfig.defaultSubdomain,
           isActive: true,
           createdAt: DateTime.now(),
           updatedAt: DateTime.now(),

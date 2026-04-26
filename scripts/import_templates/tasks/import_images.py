@@ -253,7 +253,7 @@ def main():
                     raise upload_error
             
             # Build public URL
-            public_url = f"https://xzdvtzdqjeyqxnkqprtf.supabase.co/storage/v1/object/public/{BUCKET_NAME}/{storage_path}"
+            public_url = f"{supabase.url.rstrip('/')}/storage/v1/object/public/{BUCKET_NAME}/{storage_path}"
             
             # Update product with image_url
             supabase.client.table('products') \

@@ -1328,17 +1328,17 @@ class WebsiteBlockRegistry {
       description:
           'Cierra la página con datos de contacto, links rápidos y redes sociales.',
       defaultData: {
-        'companyName': 'Vinabike',
+        'companyName': 'Mi Tienda',
         'copyright':
-            '© ${DateTime.now().year} Vinabike. Todos los derechos reservados.',
+            '© ${DateTime.now().year} Mi Tienda. Todos los derechos reservados.',
         'columns': [
           {
             'title': 'Contacto',
             'items': [
               {'label': '+56 9 1234 5678', 'link': 'tel:+56912345678'},
               {
-                'label': 'contacto@vinabike.cl',
-                'link': 'mailto:contacto@vinabike.cl'
+                'label': 'contacto@example.com',
+                'link': 'mailto:contacto@example.com'
               },
               {'label': 'Santiago, Chile', 'link': ''},
             ],

@@ -66,7 +66,7 @@
 		<array>
 			<dict>
 				<key>CFBundleURLName</key>
-				<string>com.vinabike.erp</string>
+				<string>com.proyectoerpetl.erp</string>
 				<key>CFBundleURLSchemes</key>
 				<array>
 					<string>vinabike</string>

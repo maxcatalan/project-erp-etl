@@ -1,11 +1,11 @@
 #!/bin/bash
 
-# 📱 Vinabike Mobile Scanner - Quick Setup Script
+# 📱 Mobile Scanner - Quick Setup Script
 # This script automates the mobile app creation process
 
 set -e  # Exit on error
 
-echo "📱 Vinabike Mobile Scanner - Quick Setup"
+echo "📱 Mobile Scanner - Quick Setup"
 echo "========================================"
 echo ""
 
@@ -33,7 +33,7 @@ echo "📁 Working in: $(pwd)"
 echo ""
 
 # Step 3: Create Flutter project
-APP_NAME="vinabike_scanner"
+APP_NAME="mobile_scanner"
 if [ -d "$APP_NAME" ]; then
     echo "⚠️  Project '$APP_NAME' already exists."
     read -p "   Delete and recreate? (y/n): " -n 1 -r
@@ -53,10 +53,10 @@ echo "✅ Project created"
 echo ""
 
 # Step 4: Copy template files
-TEMPLATE_DIR="$HOME/Dev/bikeshop-erp/mobile_scanner_app"
+TEMPLATE_DIR="${ERP_DIR:-$HOME/Dev/bikeshop-erp}/mobile_scanner_app"
 if [ ! -d "$TEMPLATE_DIR" ]; then
     echo "❌ Template not found at: $TEMPLATE_DIR"
-    echo "   Make sure you have the bikeshop-erp project with mobile_scanner_app folder."
+    echo "   Set ERP_DIR env var to point to your ERP project root."
     exit 1
 fi
 

@@ -7,15 +7,24 @@ Run: python3 seed_bikes_wheels.py
 from supabase import create_client
 import os
 
-# Supabase credentials
-SUPABASE_URL = "https://xzdvtzdqjeyqxnkqprtf.supabase.co"
-SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh6ZHZ0emRxamV5cXhua3FwcnRmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3MjcyODY1NDksImV4cCI6MjA0Mjg2MjU0OX0.z1fZMoSzPL8Dt03d7i-xC4JFBxgIvXXBrYzpH9M3afo"
-
-EMAIL = "vinabikechile@gmail.com"
-PASSWORD = "000000"
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
+SUPABASE_KEY = os.getenv("SUPABASE_ANON_KEY", "").strip()
+EMAIL = os.getenv("SUPABASE_SEED_EMAIL", "").strip()
+PASSWORD = os.getenv("SUPABASE_SEED_PASSWORD", "").strip()
 
 def main():
     print("🚀 Starting comprehensive bike & wheel seed...")
+
+    missing = [
+        name for name, value in [
+            ("SUPABASE_URL", SUPABASE_URL),
+            ("SUPABASE_ANON_KEY", SUPABASE_KEY),
+            ("SUPABASE_SEED_EMAIL", EMAIL),
+            ("SUPABASE_SEED_PASSWORD", PASSWORD),
+        ] if not value
+    ]
+    if missing:
+        raise RuntimeError(f"Missing required environment values: {', '.join(missing)}")
     
     # Initialize Supabase client
     client = create_client(SUPABASE_URL, SUPABASE_KEY)
